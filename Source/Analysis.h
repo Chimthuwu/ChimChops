@@ -149,7 +149,7 @@ private:
             const int step = m_ / len;
             for (int i = 0; i < m_; i += len) {
                 for (int k = 0; k < h; ++k) {
-                    const float wr = twr_[(size_t)(k * step)], wi = twi_[(size_t)(k * step)];
+                    const float wr = twr_[(size_t)k * (size_t)step], wi = twi_[(size_t)k * (size_t)step];
                     const int a = i + k, b = a + h;
                     const float tr = re[b] * wr - im[b] * wi;
                     const float ti = re[b] * wi + im[b] * wr;
@@ -199,7 +199,7 @@ inline std::vector<float> decimate(const float* x, int n, int factor, float gain
         h[(size_t)i] = (float)(s * w);
         sum += s * w;
     }
-    for (auto& v : h) v = (float)(v * gain / sum);
+    for (auto& v : h) v = (float)((double)v * gain / sum);
     const int outN = (n + factor - 1) / factor;
     out.resize((size_t)outN);
     for (int m = 0; m < outN; ++m) {
@@ -326,7 +326,7 @@ inline OdfData computeOdf(const std::vector<float>& y, double sr) {
     for (int i = 0; i < N; ++i) win[(size_t)i] = (float)(0.5 - 0.5 * std::cos(2.0 * kPi * i / N));
     RealFFT fft(N);
     std::vector<float> buf((size_t)N), mag((size_t)nb);
-    std::vector<float> ring((size_t)(3 * B), 0.f);  // last three frames of log band energies
+    std::vector<float> ring((size_t)3 * (size_t)B, 0.f);  // last three frames of log band energies
     std::vector<float> bs((size_t)B);
     const int lag = 2;  // compare with the frame 11.6 ms earlier
 
@@ -347,11 +347,11 @@ inline OdfData computeOdf(const std::vector<float>& y, double sr) {
             const int b = band[(size_t)k];
             if (b >= 0) bs[(size_t)b] += mag[(size_t)k];
         }
-        float* cur = ring.data() + (size_t)((t % 3) * B);
+        float* cur = ring.data() + (size_t)(t % 3) * (size_t)B;
         for (int b = 0; b < B; ++b) cur[b] = std::log10(1.f + bs[(size_t)b]);
         float acc[3] = {0, 0, 0};
         if (t >= lag) {
-            const float* prev = ring.data() + (size_t)(((t - lag) % 3) * B);
+            const float* prev = ring.data() + (size_t)((t - lag) % 3) * (size_t)B;
             for (int b = 0; b < B; ++b) {
                 float pm = prev[b];
                 if (b > 0) pm = std::max(pm, prev[b - 1]);
@@ -385,8 +385,8 @@ inline double refineOnset(const std::vector<float>& y, double sr, double lo, dou
     const int n = (int)y.size();
     const int blk = std::max(1, (int)std::lround(sr * 0.0005));  // 0.5 ms blocks
     const int W = 40;                                             // 20 ms trailing peak window (> one 50 Hz cycle)
-    long s0 = (long)std::floor(lo * sr) - (long)(2 * W * blk);
-    long s1 = (long)std::ceil(hi * sr) + blk;
+    long long s0 = (long long)std::floor(lo * sr) - 2LL * W * blk;
+    long long s1 = (long long)std::ceil(hi * sr) + blk;
     if (s0 < 1) s0 = 1;
     if (s1 > n) s1 = n;
     const int nbk = (int)((s1 - s0) / blk);
@@ -394,8 +394,8 @@ inline double refineOnset(const std::vector<float>& y, double sr, double lo, dou
     std::vector<float> bA((size_t)nbk), bD((size_t)nbk);
     for (int k = 0; k < nbk; ++k) {
         float ma = 0, md = 0;
-        const long b0 = s0 + (long)k * blk;
-        for (long i = b0; i < b0 + blk; ++i) {
+        const long long b0 = s0 + (long long)k * blk;
+        for (long long i = b0; i < b0 + blk; ++i) {
             ma = std::max(ma, std::fabs(y[(size_t)i]));
             md = std::max(md, std::fabs(y[(size_t)i] - y[(size_t)(i - 1)]));
         }
@@ -450,8 +450,8 @@ inline double refineOnset(const std::vector<float>& y, double sr, double lo, dou
     int j = b.k;
     for (int q = b.k - W + 1; q <= b.k; ++q) if (e[(size_t)q] >= thr) { j = q; break; }
     // Sample-accurate position inside block j.
-    const long b0 = s0 + (long)j * blk;
-    for (long i = b0; i < b0 + blk && i < n; ++i) {
+    const long long b0 = s0 + (long long)j * blk;
+    for (long long i = b0; i < b0 + blk && i < n; ++i) {
         const float v = useD ? std::fabs(y[(size_t)i] - y[(size_t)(i - 1)]) : std::fabs(y[(size_t)i]);
         if (v >= thr) return (double)i / sr;
     }
