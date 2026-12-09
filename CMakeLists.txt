@@ -91,7 +91,7 @@ else()
 endif()
 
 juce_add_plugin(FlayrChop
-    COMPANY_NAME "Flayr Labs"
+    COMPANY_NAME ""
     COMPANY_WEBSITE "https://github.com/FlayrLabs/flayr-chop"
     BUNDLE_ID com.flayrlabs.flayrchop
     PLUGIN_MANUFACTURER_CODE Flyr
