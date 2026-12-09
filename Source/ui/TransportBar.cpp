@@ -7,6 +7,29 @@ namespace ui
 {
 namespace
 {
+// The master volume slider shown in a call-out from the header: the same "volume" parameter as the
+// GLOBAL knob, so it automates and saves identically.
+class VolumePopup : public juce::Component
+{
+public:
+    explicit VolumePopup (FlayrChopProcessor& p)
+        : attachment (p.apvts, "volume", slider)
+    {
+        slider.setSliderStyle (juce::Slider::LinearHorizontal);
+        slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
+        slider.setTextValueSuffix (" dB");
+        slider.setDoubleClickReturnValue (true, 0.0);
+        slider.setTitle ("Master volume");
+        addAndMakeVisible (slider);
+        setSize (250, 40);
+    }
+    void resized() override { slider.setBounds (getLocalBounds().reduced (10, 8)); }
+
+private:
+    juce::Slider slider;
+    juce::AudioProcessorValueTreeState::SliderAttachment attachment;
+};
+
 constexpr int edgePad = 14;
 constexpr int logoWidth = 92;
 }
@@ -65,6 +88,13 @@ TransportBar::TransportBar (FlayrChopProcessor& p) : proc (p)
     cancelBtn.getProperties().set ("danger", true);
     cancelBtn.onClick = [this] { if (onCancel) onCancel(); };
 
+    addAndMakeVisible (undoBtn);
+    undoBtn.onClick = [this] { if (onUndo) onUndo(); };
+    addAndMakeVisible (redoBtn);
+    redoBtn.onClick = [this] { if (onRedo) onRedo(); };
+    addAndMakeVisible (volumeBtn);
+    volumeBtn.onClick = [this] { showVolume(); };
+
     addAndMakeVisible (gear);
     gear.onClick = [this] { if (onAppearance) onAppearance(); };
 }
@@ -119,6 +149,8 @@ void TransportBar::refresh()
     playBtn.setButtonText (playing ? "STOP" : "PLAY");
     playBtn.setToggleState (playing, juce::dontSendNotification);
     exportBtn.setEnabled (proc.currentRender() != nullptr);
+    undoBtn.setEnabled (proc.canUndo());
+    redoBtn.setEnabled (proc.canRedo());
     loadBtn.setEnabled (busy != FlayrChopProcessor::Busy::Loading);
 }
 
@@ -136,9 +168,15 @@ void TransportBar::resized()
     gear.setBounds (area.removeFromRight (28).withSizeKeepingCentre (28, 28));
     area.removeFromRight (10);
     exportBtn.setBounds (area.removeFromRight (94).withSizeKeepingCentre (94, 36));
-    area.removeFromRight (14);
+    area.removeFromRight (8);
+    volumeBtn.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 30));
+    area.removeFromRight (4);
+    redoBtn.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 30));
+    area.removeFromRight (2);
+    undoBtn.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 30));
+    area.removeFromRight (12);
 
-    const int detailsWidth = juce::jlimit (180, 290, getWidth() * 23 / 100);
+    const int detailsWidth = juce::jlimit (150, 290, getWidth() * 19 / 100);
     auto details = area.removeFromRight (detailsWidth).withSizeKeepingCentre (detailsWidth, 44);
     fileLabel.setBounds (details.removeFromTop (23));
     metaLabel.setBounds (details.removeFromTop (17));
@@ -167,6 +205,58 @@ void TransportBar::resized()
     statusLabel.setBounds (statusRow);
     if (progressBar.isVisible())
         progressBar.setBounds (statusRow.getX(), readout.getY(), statusRow.getWidth(), 3);
+}
+
+void TransportBar::showVolume()
+{
+    juce::CallOutBox::launchAsynchronously (std::make_unique<VolumePopup> (proc), volumeBtn.getScreenBounds(), nullptr);
+}
+
+void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    const auto& theme = proc.theme;
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    if (isEnabled() && (over || down))
+    {
+        g.setColour (theme.panel().brighter (down ? 0.12f : 0.06f));
+        g.fillRoundedRectangle (r, 5.0f);
+        g.setColour (down ? theme.accent() : theme.border());
+        g.drawRoundedRectangle (r, 5.0f, 1.0f);
+    }
+
+    const auto ink = ! isEnabled() ? dim.withAlpha (0.45f) : (over || down ? theme.accent() : textMid);
+    g.setColour (ink);
+    const auto c = r.getCentre();
+    if (kind == Kind::Volume)
+    {
+        juce::Path spk;
+        spk.startNewSubPath (c.x - 7.0f, c.y - 2.6f);
+        spk.lineTo (c.x - 3.6f, c.y - 2.6f);
+        spk.lineTo (c.x + 0.6f, c.y - 6.0f);
+        spk.lineTo (c.x + 0.6f, c.y + 6.0f);
+        spk.lineTo (c.x - 3.6f, c.y + 2.6f);
+        spk.lineTo (c.x - 7.0f, c.y + 2.6f);
+        spk.closeSubPath();
+        g.fillPath (spk);
+        for (float rad : { 3.4f, 6.4f })
+        {
+            juce::Path arc;
+            arc.addCentredArc (c.x + 0.8f, c.y, rad, rad, 0.0f, 0.3f * 3.14159f, 0.7f * 3.14159f, true);
+            g.strokePath (arc, juce::PathStrokeType (1.5f));
+        }
+        return;
+    }
+
+    // Undo / redo: a hooked arrow, mirrored for redo.
+    const float s = kind == Kind::Undo ? 1.0f : -1.0f;
+    juce::Path hook;
+    hook.startNewSubPath (c.x - 5.0f * s, c.y - 1.0f);
+    hook.quadraticTo (c.x - 1.0f * s, c.y - 7.0f, c.x + 4.0f * s, c.y - 2.5f);
+    hook.quadraticTo (c.x + 7.5f * s, c.y + 1.0f, c.x + 3.5f * s, c.y + 5.5f);
+    g.strokePath (hook, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    juce::Path head;
+    head.addTriangle (c.x - 8.2f * s, c.y - 1.2f, c.x - 2.6f * s, c.y - 5.2f, c.x - 2.6f * s, c.y + 3.0f);
+    g.fillPath (head);
 }
 
 void GearButton::paintButton (juce::Graphics& g, bool over, bool down)

@@ -201,6 +201,8 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     transport.onExport = [this] { showExportMenu(); };
     transport.onKit = [this] { showKitMenu(); };
     transport.onPlayToggle = [this] { togglePlay(); };
+    transport.onUndo = [this] { proc.undo(); refreshAll(); };
+    transport.onRedo = [this] { proc.redo(); refreshAll(); };
     transport.onCancel = [this] { proc.cancelWork(); };
 
     addAndMakeVisible (analysis);
@@ -271,7 +273,14 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     proc.addChangeListener (this);
     setResizable (true, true);
     setWantsKeyboardFocus (true); // pads on the computer keyboard, space to play, arrows to nudge
-    setSize (1240, 860);
+    // The saved bank layout (2x2, All Banks) can need more height than the default: open at a size
+    // that already fits it, so a host that ignores later size-limit changes never clips the pads.
+    {
+        constexpr int defaultWidth = 1240;
+        const int needed = editorHeaderAndOverview + minimumWaveformHeight
+                           + workspace.minimumHeightForWidth (defaultWidth - 28);
+        setSize (defaultWidth, juce::jmax (860, needed));
+    }
     refreshAll();
     wave.resetView();
     startTimerHz (30);
@@ -315,6 +324,18 @@ void FlayrChopEditor::reattachBank (int bank)
         if (window != nullptr && ! window->isVisible())
             window.reset();
     });
+}
+
+void FlayrChopEditor::unfloatBank (int bank)
+{
+    if (auto& window = floatingBanks[(size_t) bank]; window != nullptr)
+        window->closeButtonPressed();
+}
+
+juce::Image FlayrChopEditor::floatingBankImage (int bank)
+{
+    auto& window = floatingBanks[(size_t) bank];
+    return window != nullptr ? window->createComponentSnapshot (window->getLocalBounds()) : juce::Image();
 }
 
 int FlayrChopEditor::padAtScreen (juce::Point<int> point) const
@@ -521,7 +542,7 @@ void FlayrChopEditor::resized()
     const int overviewHeight = proc.hasSample() ? (compact ? 20 : 24) : 0;
     const int waveMinimum = minimumWaveformHeight + workspaceGap + toolsHeight + toolsGap
                             + (overviewHeight > 0 ? overviewHeight + 4 : 0);
-    const int preferredLower = juce::jmin (422, r.getHeight() * 45 / 100, r.getHeight() - waveMinimum);
+    const int preferredLower = juce::jmin (r.getHeight() * 47 / 100, r.getHeight() - waveMinimum);
     const int lowerHeight = juce::jmax (workspace.minimumHeightForWidth (r.getWidth()), preferredLower);
     const auto lower = r.removeFromBottom (lowerHeight);
     r.removeFromBottom (workspaceGap);

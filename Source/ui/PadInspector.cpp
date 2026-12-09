@@ -12,7 +12,7 @@ constexpr int knobRowHeight = 82, actionRowHeight = 26, stemRowHeight = 24;
 constexpr int stemCaptionHeight = 12, stemGap = 7, footerHeight = 22;
 
 int knobRows (int width) { return width >= 454 ? 1 : 2; }
-int actionRows (int width) { return width >= 398 ? 1 : 2; }
+int actionRows (int) { return 1; } // Reverse, Stretch and Favorite always fit one row
 int stemColumns (int width) { return width >= 414 ? kMaxStems : 3; }
 }
 
@@ -43,21 +43,6 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
             proc.startMidiLearn (primaryPad());
         refresh();
     };
-
-    addAndMakeVisible (advancedBtn);
-    advancedBtn.setClickingTogglesState (true);
-    advancedBtn.setToggleState (advancedOpen, juce::dontSendNotification);
-    advancedBtn.setTooltip ("Playback mode, choke group and the stems this pad plays");
-    advancedBtn.onClick = [this] {
-        advancedOpen = advancedBtn.getToggleState();
-        advancedBtn.setButtonText (advancedOpen ? juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xbe")
-                                                : juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xb8"));
-        resized();
-        repaint();
-        if (onChanged) onChanged();
-    };
-    advancedBtn.setButtonText (advancedOpen ? juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xbe")
-                                            : juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xb8"));
 
     setupKnob (padGain, "LEVEL");
     padGain.slider.setRange (-24.0, 12.0, 0.1);
@@ -370,9 +355,6 @@ void PadInspector::refresh()
 void PadInspector::setAdvancedOpen (bool shouldBeOpen)
 {
     advancedOpen = shouldBeOpen;
-    advancedBtn.setToggleState (advancedOpen, juce::dontSendNotification);
-    advancedBtn.setButtonText (advancedOpen ? juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xbe")
-                                            : juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xb8"));
     refresh();
     resized();
     repaint();
@@ -395,7 +377,7 @@ void PadInspector::setRangeAvailable (bool available)
 void PadInspector::updateContext()
 {
     const bool empty = ! editingSlices;
-    for (auto* c : std::initializer_list<juce::Component*> { &clearBtn, &favoriteBtn, &advancedBtn, &padReverse, &speedMode })
+    for (auto* c : std::initializer_list<juce::Component*> { &clearBtn, &favoriteBtn, &padReverse, &speedMode })
         c->setVisible (! empty);
     for (auto* k : { &padGain, &padPan, &padFilter, &padAttack, &padRelease, &padKey, &padStretch })
     {
@@ -458,10 +440,7 @@ void PadInspector::resized()
     auto actions = r.removeFromTop (actionRowHeight);
     padReverse.setBounds (actions.removeFromLeft (83).reduced (0, 1));
     speedMode.setBounds (actions.removeFromLeft (84).reduced (2, 1));
-    favoriteBtn.setBounds (actions.removeFromLeft (91).reduced (3, 1));
-    if (actionRows (getWidth()) == 2)
-        actions = r.removeFromTop (actionRowHeight);
-    advancedBtn.setBounds (actions.removeFromLeft (113).reduced (1, 1));
+    favoriteBtn.setBounds (actions.removeFromLeft (juce::jmax (91, juce::jmin (130, actions.getWidth()))).reduced (3, 1));
     r.removeFromTop (4);
 
     layoutKnobs (r.removeFromTop (knobRows (getWidth()) * knobRowHeight));

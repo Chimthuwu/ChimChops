@@ -59,7 +59,6 @@ private:
 
     juce::Label title, info;
     juce::TextButton clearBtn { "CLEAR" }, favoriteBtn { "FAVORITE" }, noteBtn { "MIDI" };
-    juce::TextButton advancedBtn { "MODE & STEMS" };
 
     Knob padGain, padPan, padFilter, padAttack, padRelease, padKey, padStretch;
 

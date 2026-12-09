@@ -6,16 +6,22 @@ namespace ui
 {
 namespace
 {
-constexpr int kHeaderHeight = 16;
-constexpr int kNameHeight = 12;
-constexpr int kFaderHeight = 24;
-constexpr int kBottomHeight = 18;
-constexpr int kMeterWidth = 52;
+constexpr int kHeaderHeight = 18;
+constexpr int kNameHeight = 16;
+constexpr int kBottomHeight = 26;
+constexpr int kMeterWidth = 64;
 constexpr int kChannelMinWidth = 160;
-constexpr int kStripButtonWidth = 22;
+constexpr int kStripButtonWidth = 28;
+constexpr int kTitleWidth = 84;
 
-int channelColumns (int n, int width)
+int faderHeightFor (int cellHeight) { return juce::jlimit (26, 40, cellHeight / 5); }
+
+int channelColumns (int n, int width, bool compact)
 {
+    // The docked mixer is a deliberate grid: one or two channels side by side, never a lone
+    // straggler on the last row (four stems are 2x2).
+    if (compact)
+        return n <= 2 ? juce::jmax (1, n) : 2;
     return juce::jlimit (1, n, juce::jmax (1, (width - 24) / kChannelMinWidth));
 }
 
@@ -162,8 +168,8 @@ int StemMixer::preferredHeight (int width) const
     if (n == 0)
         return compact ? 34 : 42;
 
-    const int rowHeight = expanded ? 108 : (compact ? 68 : 86);
-    const int cols = channelColumns (n, width);
+    const int rowHeight = expanded ? 108 : (compact ? 104 : 86);
+    const int cols = channelColumns (n, width, compact);
     const int rows = (n + cols - 1) / cols;
     return 12 + kHeaderHeight + rows * rowHeight;
 }
@@ -211,13 +217,14 @@ void StemMixer::resized()
         removeBtn.setBounds (header.removeFromRight (62).reduced (0, 1).translated (-4, 0));
     if (n == 0)
     {
+        header.removeFromLeft (kTitleWidth); // the painted "STEM MIX" title sits first
         const int w = juce::jmin (150, juce::jmax (0, header.getWidth() - 60));
         if (w > 0)
             separateBtn.setBounds (header.removeFromLeft (w).reduced (0, 1));
         return;
     }
 
-    const int cols = channelColumns (n, getWidth());
+    const int cols = channelColumns (n, getWidth(), compact);
     const int rows = (n + cols - 1) / cols;
     const int cellW = bodyArea.getWidth() / cols;
     const int cellH = bodyArea.getHeight() / rows;
@@ -232,11 +239,11 @@ void StemMixer::resized()
         auto c = st.cell;
         c.removeFromTop (kNameHeight);
         auto bottom = c.removeFromBottom (kBottomHeight);
-        auto fader = c.removeFromBottom (kFaderHeight);
-        st.preview = c.reduced (0, 1);
+        auto fader = c.removeFromBottom (faderHeightFor (st.cell.getHeight()));
+        st.preview = c.reduced (0, 2);
         st.readout = bottom.removeFromLeft (juce::jmin (kMeterWidth, bottom.getWidth() / 2));
-        st.solo.setBounds (bottom.removeFromRight (kStripButtonWidth).reduced (1, 0));
-        st.mute.setBounds (bottom.removeFromRight (kStripButtonWidth).reduced (1, 0));
+        st.solo.setBounds (bottom.removeFromRight (kStripButtonWidth).reduced (1, 1));
+        st.mute.setBounds (bottom.removeFromRight (kStripButtonWidth).reduced (1, 1));
         st.level.setBounds (fader.reduced (1, 0));
     }
 }
@@ -276,7 +283,7 @@ void StemMixer::paintChannel (juce::Graphics& g, int index)
 
     // Name.
     g.setColour (muted ? dim : base);
-    g.setFont (font (9.5f, true));
+    g.setFont (font (11.5f, true));
     g.drawText (names[index].toUpperCase(),
                 juce::Rectangle<int> (st.cell.getX() + 8, st.cell.getY(), st.cell.getWidth() - 8, kNameHeight),
                 juce::Justification::centredLeft, false);
@@ -319,7 +326,7 @@ void StemMixer::paintChannel (juce::Graphics& g, int index)
 
     // dB readout, derived from the linear percentage parameter (never a UI-only value).
     g.setColour (muted ? dim : (st.level.isMouseOverOrDragging() ? text : textMid).withMultipliedAlpha (alpha));
-    g.setFont (monoFont (9.5f));
+    g.setFont (monoFont (11.0f));
     g.drawText (dbText ((float) st.level.getValue()), st.readout.withTrimmedLeft (5), juce::Justification::centredLeft,
                 false);
 }
@@ -336,7 +343,7 @@ void StemMixer::paint (juce::Graphics& g)
 
     if (n == 0)
     {
-        auto hintArea = headerArea.withTrimmedLeft (separateBtn.isVisible() ? separateBtn.getWidth() + 12 : 96);
+        auto hintArea = headerArea.withTrimmedLeft (kTitleWidth + (separateBtn.isVisible() ? separateBtn.getWidth() + 12 : 12));
         juce::String hint;
         if (proc.getBusy() == FlayrChopProcessor::Busy::Separating)
             hint = "Separating stems...";
@@ -351,11 +358,12 @@ void StemMixer::paint (juce::Graphics& g)
         return;
     }
 
+    const int cols = channelColumns (n, getWidth(), compact);
     for (int i = 0; i < n; ++i)
     {
         paintChannel (g, i);
         const auto cell = strips[(size_t) i].cell;
-        if (i > 0)
+        if (i % cols > 0)
         {
             g.setColour (proc.theme.borderSoft());
             g.drawVerticalLine (cell.getX() - 5, (float) cell.getY() + 3.0f, (float) cell.getBottom() - 3.0f);

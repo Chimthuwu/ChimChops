@@ -11,6 +11,20 @@ GlobalPanel::GlobalPanel (FlayrChopProcessor& p) : proc (p)
     filter.slider.getProperties().set ("bipolar", true);
     filter.slider.setTooltip ("Left: low-pass. Right: high-pass.");
     setupKnob (velocity, "VELOCITY", "velocity");
+    volume.slider.setTextValueSuffix (" dB");
+    velocity.slider.setTextValueSuffix (" %");
+    filter.slider.setTextValueSuffix (" %");
+
+    setupKnob (pitch, "PITCH", "keyShift");
+    pitch.slider.setTextValueSuffix (" st");
+    pitch.slider.setTooltip ("Transpose every pad (the same control as the key target)");
+    pitch.slider.getProperties().set ("bipolar", true);
+    setupKnob (attack, "ATTACK", "attack");
+    attack.slider.setTextValueSuffix (" ms");
+    attack.slider.setTooltip ("Added to every pad's attack");
+    setupKnob (release, "RELEASE", "release");
+    release.slider.setTextValueSuffix (" ms");
+    release.slider.setTooltip ("Added to every pad's release");
 
     addAndMakeVisible (monoBtn);
     monoBtn.setClickingTogglesState (true);
@@ -28,8 +42,20 @@ GlobalPanel::GlobalPanel (FlayrChopProcessor& p) : proc (p)
     followBtn.setTooltip ("A pad played from your controller or the DAW becomes the selected pad");
     followBtn.onClick = [this] { proc.followMidiUI = followBtn.getToggleState(); };
 
+    addAndMakeVisible (repitchBtn);
+    repitchBtn.setClickingTogglesState (false);
+    repitchBtn.setTooltip ("Every slice: STRETCH keeps its length when pitched or sped up, REPITCH changes pitch with speed (tape). Click to switch all slices.");
+    repitchBtn.onClick = [this] {
+        std::vector<int> all;
+        for (int i = 0; i < chop::kNumPads; ++i)
+            all.push_back (i);
+        proc.toggleSliceRepitch (all);
+        refresh();
+        if (onChanged) onChanged();
+    };
+
     addAndMakeVisible (quantizeLabel);
-    quantizeLabel.setFont (font (textCaption, true));
+    quantizeLabel.setFont (font (11.0f, true));
     quantizeLabel.setColour (juce::Label::textColourId, dim);
     quantizeLabel.setText ("QUANTIZE", juce::dontSendNotification);
     addAndMakeVisible (quantize);
@@ -37,7 +63,7 @@ GlobalPanel::GlobalPanel (FlayrChopProcessor& p) : proc (p)
     quantizeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "quantize", quantize);
 
     addAndMakeVisible (chopLabel);
-    chopLabel.setFont (font (textCaption, true));
+    chopLabel.setFont (font (11.0f, true));
     chopLabel.setColour (juce::Label::textColourId, dim);
     chopLabel.setText ("AUTO-CHOP", juce::dontSendNotification);
 
@@ -73,10 +99,10 @@ GlobalPanel::GlobalPanel (FlayrChopProcessor& p) : proc (p)
 void GlobalPanel::setupKnob (Knob& k, const juce::String& name, const juce::String& paramId)
 {
     addAndMakeVisible (k.slider);
-    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 15);
+    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 84, 22);
     addAndMakeVisible (k.label);
     k.label.setText (name, juce::dontSendNotification);
-    k.label.setFont (font (9.5f, true));
+    k.label.setFont (font (11.5f, true));
     k.label.setColour (juce::Label::textColourId, dim);
     k.label.setJustificationType (juce::Justification::centred);
     k.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, paramId, k.slider);
@@ -92,42 +118,67 @@ void GlobalPanel::refresh()
     chopCount.setVisible (! slicer && mode != 7);
     resized(); // the auto-chop row re-shares its width with the visible combos
     followBtn.setToggleState (proc.followMidiUI, juce::dontSendNotification);
+    const bool repitch = proc.allSlicesRepitch();
+    repitchBtn.setToggleState (repitch, juce::dontSendNotification);
+    repitchBtn.setButtonText (repitch ? "REPITCH" : "STRETCH");
     chopBtn.setEnabled (proc.hasSample());
     chopBtn.setButtonText (proc.hasSample() ? "AUTO-CHOP" : "LOAD A TRACK");
 }
 
 void GlobalPanel::resized()
 {
-    auto r = getLocalBounds().reduced (12, 9);
+    auto r = getLocalBounds().reduced (14, 10);
 
-    auto knobs = r.removeFromTop (80);
-    const int kw = knobs.getWidth() / 3;
-    for (auto* k : { &volume, &filter, &velocity })
-    {
-        auto c = knobs.removeFromLeft (kw).reduced (2, 0);
-        k->label.setBounds (c.removeFromTop (13));
-        k->slider.setBounds (c);
-    }
+    // Fixed minimums for every group; whatever is left over is shared by importance (knobs first,
+    // then the auto-chop action) up to a sensible cap per group.
+    constexpr int rowGap = 8;
+    int knobH = 82, toggleH = 32, quantH = 30, chopLabelH = 16, comboH = 30, chopBtnH = 36;
+    const int minimum = knobH * 2 + toggleH + quantH + chopLabelH + comboH + chopBtnH + rowGap * 5;
+    int spare = juce::jmax (0, r.getHeight() - minimum);
+    auto give = [&spare] (int& value, int share, int cap) {
+        const int add = juce::jmin (spare, cap, spare * share / 100 + 1);
+        value += juce::jmax (0, add);
+        spare -= juce::jmax (0, add);
+    };
+    give (knobH, 30, 40);
+    give (chopBtnH, 40, 30);
+    give (toggleH, 40, 12);
+    give (comboH, 50, 8);
+    give (quantH, 50, 8);
+    knobH += spare / 4; // anything beyond the caps goes back to the knobs
 
-    r.removeFromTop (6);
-    auto row = r.removeFromTop (26);
-    const int bw = row.getWidth() / 3;
-    monoBtn.setBounds (row.removeFromLeft (bw).reduced (1, 1));
-    keysBtn.setBounds (row.removeFromLeft (bw).reduced (1, 1));
-    followBtn.setBounds (row.reduced (1, 1));
+    auto layoutKnobs = [&] (Knob* a, Knob* b2, Knob* c2) {
+        auto knobs = r.removeFromTop (knobH);
+        const int kw = knobs.getWidth() / 3;
+        for (auto* k : { a, b2, c2 })
+        {
+            auto c = knobs.removeFromLeft (kw).reduced (4, 0);
+            k->label.setBounds (c.removeFromTop (16));
+            k->slider.setBounds (c);
+        }
+    };
+    layoutKnobs (&volume, &filter, &velocity);
+    layoutKnobs (&pitch, &attack, &release);
 
-    r.removeFromTop (8);
-    auto q = r.removeFromTop (24);
-    quantizeLabel.setBounds (q.removeFromLeft (74));
-    quantize.setBounds (q.reduced (1, 0));
+    r.removeFromTop (rowGap);
+    auto row = r.removeFromTop (toggleH);
+    const int bw = row.getWidth() / 4;
+    monoBtn.setBounds (row.removeFromLeft (bw).reduced (3, 0));
+    keysBtn.setBounds (row.removeFromLeft (bw).reduced (3, 0));
+    followBtn.setBounds (row.removeFromLeft (bw).reduced (3, 0));
+    repitchBtn.setBounds (row.reduced (3, 0));
 
-    r.removeFromTop (8);
-    chopLabel.setBounds (r.removeFromTop (12));
-    r.removeFromTop (4);
+    r.removeFromTop (rowGap);
+    auto q = r.removeFromTop (quantH);
+    quantizeLabel.setBounds (q.removeFromLeft (84).withTrimmedLeft (3));
+    quantize.setBounds (q.reduced (3, 0));
+
+    r.removeFromTop (rowGap);
+    chopLabel.setBounds (r.removeFromTop (chopLabelH).withTrimmedLeft (3));
     // Only the combos that apply to the current mode are on screen, so the row shares its width
     // between them instead of leaving a blank slot.
-    auto c1 = r.removeFromTop (26);
-    constexpr int gapW = 5;
+    auto c1 = r.removeFromTop (comboH);
+    constexpr int gapW = 6;
     juce::Component* cells[] = { &chopMode, &chopCount, &chopSpacing };
     int visible = 0;
     for (auto* c : cells)
@@ -138,15 +189,15 @@ void GlobalPanel::resized()
     auto place = [&] (juce::Component& c, int weight) {
         if (! c.isVisible() || weightSum == 0)
             return;
-        c.setBounds (c1.removeFromLeft (available * weight / weightSum).reduced (1, 1));
+        c.setBounds (c1.removeFromLeft (available * weight / weightSum).reduced (3, 0));
         c1.removeFromLeft (gapW);
     };
     place (chopMode, visible >= 3 ? 2 : 1);
     place (chopCount, 1);
     place (chopSpacing, 1);
 
-    r.removeFromTop (8);
-    chopBtn.setBounds (r.removeFromTop (26).reduced (1, 1));
+    r.removeFromTop (rowGap);
+    chopBtn.setBounds (r.removeFromTop (chopBtnH).reduced (3, 0));
 }
 
 void GlobalPanel::paint (juce::Graphics& g)

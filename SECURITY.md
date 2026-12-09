@@ -26,7 +26,7 @@ What to expect:
 
 ## What's in scope
 
-ChimChops runs inside your DAW, so anything that could affect your computer or your projects is in scope, for example:
+ChimiChop runs inside your DAW, so anything that could affect your computer or your projects is in scope, for example:
 - A project, saved plug-in state or audio file that crashes the DAW, uses unbounded memory, or runs code when loaded.
 - The stem model download: anything that could make the plug-in accept a file other than the published model.
 - Problems in the installers or install scripts.
@@ -34,9 +34,9 @@ ChimChops runs inside your DAW, so anything that could affect your computer or y
 
 Audio quality bugs and crashes that need no untrusted input are regular bugs: please open a normal issue.
 
-## What ChimChops does and doesn't do
+## What ChimiChop does and doesn't do
 
-- **One network request, only when you ask for it.** ChimChops touches the network in exactly one
+- **One network request, only when you ask for it.** ChimiChop touches the network in exactly one
   place: when you press SEPARATE STEMS and the stem model isn't on your computer yet. It then
   downloads `https://github.com/FlayrLabs/flayr-chop/releases/download/model-htdemucs-4s-v1/ggml-model-htdemucs-4s-f16.bin`
   over HTTPS (GitHub redirects release downloads to its own file servers; at most 8 redirects are
@@ -54,7 +54,7 @@ Audio quality bugs and crashes that need no untrusted input are regular bugs: pl
   `~/.local/share` on Linux) and a per-track stem cache (`ChimChops/stems` in
   `~/Library/Application Support`, `%APPDATA%`, or `~/.config` on Linux); WAV files you export; and
   slices you drag out of the plug-in, saved in `Music/ChimChops/Slices`. Deleting any of these
-  ChimChops folders is always safe.
+  ChimiChop folders is always safe.
 - **No elevated privileges.** The plug-in runs with your DAW's permissions. The installers only copy the plug-in into the standard plug-in folders.
 - Saved state from a project is size-limited, and every value is range-checked before use.
 

@@ -86,6 +86,7 @@ struct ThemeSettings
     float saturation = 100.0f; // percent
     float contrast = 100.0f;   // percent: how far surfaces, borders and accents separate
     float glow = 35.0f;        // percent: illuminated highlights
+    bool multicolour = true;   // waveform: the full cyan-to-pink gradient (off = calm cyan/teal)
 
     static constexpr float hueMin = 0.0f, hueMax = 360.0f;
     static constexpr float saturationMin = 50.0f, saturationMax = 160.0f;
@@ -94,7 +95,8 @@ struct ThemeSettings
 
     bool operator== (const ThemeSettings& o) const
     {
-        return hue == o.hue && saturation == o.saturation && contrast == o.contrast && glow == o.glow;
+        return hue == o.hue && saturation == o.saturation && contrast == o.contrast && glow == o.glow
+            && multicolour == o.multicolour;
     }
     bool operator!= (const ThemeSettings& o) const { return ! (*this == o); }
 
@@ -119,7 +121,8 @@ public:
     juce::Colour padColour (int pad) const;
     juce::Colour stemColour (const juce::String& name, int index) const;
 
-    // The waveform gradient: electric cyan -> turquoise -> blue-violet -> magenta -> pink.
+    // The waveform gradient: by default electric cyan -> turquoise -> blue-violet -> magenta -> pink;
+    // optionally a calmer cyan -> teal.
     juce::Colour waveformAt (float proportion) const;
     std::vector<juce::Colour> waveformLut (int entries) const;
 

@@ -87,6 +87,7 @@ public:
     bool transposeSlices (const std::vector<int>& which, int semitones);
     bool scaleSliceSpeed (const std::vector<int>& which, double factor);
     bool toggleSliceRepitch (const std::vector<int>& which);
+    bool allSlicesRepitch() const; // every populated pad plays in Repitch (tape) mode
     void nudge (const std::vector<int>& pads, double seconds);
     void setEnd (int pad, double seconds);
     void deletePads (const std::vector<int>& pads);
@@ -328,6 +329,8 @@ private:
     std::atomic<float>* rawVolume = nullptr;
     std::atomic<float>* rawFilter = nullptr;
     std::atomic<float>* rawVelocity = nullptr;
+    std::atomic<float>* rawAttack = nullptr;
+    std::atomic<float>* rawRelease = nullptr;
     std::atomic<float>* rawMono = nullptr;
     std::atomic<float>* rawKeys = nullptr;
     std::atomic<float>* rawQuantize = nullptr;

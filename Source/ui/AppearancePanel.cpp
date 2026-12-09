@@ -38,7 +38,15 @@ AppearancePanel::AppearancePanel (FlayrChopProcessor& p) : proc (p)
 
     addAndMakeVisible (resetBtn);
     resetBtn.setTooltip ("Back to the stock appearance");
-    resetBtn.onClick = [this] { setPreset ({}); };
+    resetBtn.onClick = [this] {
+        multicolourBtn.setToggleState (true, juce::dontSendNotification);
+        setPreset ({});
+    };
+
+    addAndMakeVisible (multicolourBtn);
+    multicolourBtn.setClickingTogglesState (true);
+    multicolourBtn.setTooltip ("Colour the waveform with the full cyan-to-pink gradient (off: calm cyan/teal)");
+    multicolourBtn.onClick = [this] { apply(); };
 
     addAndMakeVisible (closeBtn);
     closeBtn.setTooltip ("Close");
@@ -66,6 +74,7 @@ void AppearancePanel::refreshFromTheme()
     saturation.setValue (s.saturation, juce::dontSendNotification);
     contrast.setValue (s.contrast, juce::dontSendNotification);
     glow.setValue (s.glow, juce::dontSendNotification);
+    multicolourBtn.setToggleState (s.multicolour, juce::dontSendNotification);
 
     const auto acc = proc.theme.accent();
     for (auto* s2 : { &hue, &saturation, &contrast, &glow })
@@ -95,6 +104,7 @@ void AppearancePanel::apply()
     s.saturation = (float) saturation.getValue();
     s.contrast = (float) contrast.getValue();
     s.glow = (float) glow.getValue();
+    s.multicolour = multicolourBtn.getToggleState();
     proc.theme.setSettings (s);
     refreshFromTheme();
     if (onChanged)
@@ -123,7 +133,9 @@ void AppearancePanel::resized()
     cyberBtn.setBounds (presets.removeFromLeft (w));
 
     r.removeFromTop (8);
-    resetBtn.setBounds (r.removeFromTop (20).removeFromRight (74));
+    auto last = r.removeFromTop (20);
+    resetBtn.setBounds (last.removeFromRight (74));
+    multicolourBtn.setBounds (last.withTrimmedRight (6));
     closeBtn.setBounds (getLocalBounds().removeFromTop (30).removeFromRight (30).reduced (7, 7));
 }
 

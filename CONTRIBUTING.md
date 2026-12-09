@@ -1,4 +1,4 @@
-# Contributing to ChimChops
+# Contributing to ChimiChop
 
 Thanks for helping. A few notes so changes land smoothly.
 

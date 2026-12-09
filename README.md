@@ -1,13 +1,13 @@
-# ChimChops
+# ChimiChop
 
-Free, open-source sample chopper for your DAW. Drop in any track and ChimChops finds its tempo
+Free, open-source sample chopper for your DAW. Drop in any track and ChimiChop finds its tempo
 and key, chops it onto pads, and lets you play it in any key at any tempo. It splits the track
 into stems (vocals, drums, bass and more) on your own computer, and every pad can play just the
 stems you want.
 
 **AU and VST3 on macOS, VST3 on Windows, VST3 and LV2 on Linux.**
 
-![ChimChops](docs/main.png)
+![ChimiChop](docs/main.png)
 
 ## What it does
 
@@ -24,7 +24,7 @@ stems you want.
   globally, and choose which stems each pad plays: an acapella on one pad and the drums of the
   same bar on the next.
 - **HQ Stretch.** Change key and tempo independently with high-quality stretching. Pick a
-  target key by name (with key-wheel codes like 8A) and ChimChops takes the shortest route there. Host
+  target key by name (with key-wheel codes like 8A) and ChimiChop takes the shortest route there. Host
   Sync follows your session tempo and knows about half and double time, so a 90 BPM loop in a
   180 BPM session isn't stretched to twice its speed. **FORMANT** keeps vocals sounding natural
   when shifted. Switch HQ Stretch off for tape-style speed and pitch together.
@@ -50,6 +50,37 @@ stems you want.
   refuse to load when that file has gone, instead of opening an empty layout.
 - DJ-style filter, velocity sensitivity, mono or polyphonic playback.
 
+## The interface
+
+One window, three contextual workspaces under the waveform. The waveform stays the centre of the
+instrument; the workspace below it changes with what you are doing.
+
+![PAD workspace, Two Banks](docs/ui/after-banks-two.png)
+
+- **PAD.** The 4 x 4 banks use all the room they are given: one bank fills the whole area, two
+  share it evenly, and 2x2 or All Banks lay all four out together. Any bank can be popped out into
+  its own always-on-top window and brought back. Pad names, durations and keys scale with the pad.
+  The inspector on the right edits the selected pads, or every selected pad at once.
+- **GLOBAL.** Volume, filter and velocity, then **Pitch** (the same transpose as the key target),
+  **Attack** and **Release** (added to every pad's own envelope, 0 = as set), and the **Mono**,
+  **Keys**, **Follow** and **Stretch / Repitch** toggles. Stretch / Repitch switches every slice
+  between time-kept stretching and tape-style pitch in one undoable step. Quantize and Auto-Chop
+  sit below, and the stem mixer fills the right-hand side as a 2 x 2 grid.
+
+![GLOBAL workspace](docs/ui/after-global.png)
+
+- **STEMS.** The dedicated mixer: one wide channel per stem with a waveform preview, level fader,
+  dB readout, mute and solo.
+
+![STEMS workspace](docs/ui/after-stems-tab.png)
+
+- **Header.** Play, the position readout, load, kit, **undo / redo**, a **master volume** button,
+  **EXPORT** and appearance. The waveform is a cyan-to-pink gradient by default; Appearance has a
+  switch for a calmer cyan/teal, plus hue, colour, contrast and glow.
+
+More captures (every bank layout, a floating bank, the minimum and expanded window sizes) are in
+[`docs/ui`](docs/ui/README.md).
+
 ## Install
 
 Grab the latest version from **[Releases](https://github.com/FlayrLabs/flayr-chop/releases/latest)**.
@@ -63,7 +94,7 @@ Grab the latest version from **[Releases](https://github.com/FlayrLabs/flayr-cho
 ### Mac
 1. Open the DMG.
 2. Drag **ChimChops.component** onto **Drag AU here** and **ChimChops.vst3** onto **Drag VST3 here**.
-3. Restart your DAW. ChimChops is an instrument: load it on a software instrument / MIDI track.
+3. Restart your DAW. ChimiChop is an instrument: load it on a software instrument / MIDI track.
 
 ### Windows
 Run the installer. It puts the plug-in in `C:\Program Files\Common Files\VST3`.
@@ -76,7 +107,7 @@ cd FlayrChop-*-Linux-x64 && ./install.sh     # installs to ~/.vst3 and ~/.lv2
 
 ### The stem model
 
-The first time you press **SEPARATE STEMS**, ChimChops downloads the Demucs model (84 MB, once)
+The first time you press **SEPARATE STEMS**, ChimiChop downloads the Demucs model (84 MB, once)
 and checks it against a pinned SHA-256. After that everything runs offline. On Linux, or to
 install it ahead of time, run `scripts/fetch-model.sh`. Stems are cached per file, so reopening a
 project doesn't separate again.
@@ -120,7 +151,7 @@ hosts that only let plug-ins read a few folders, such as Logic. If both the file
 gone, drop the file on the plug-in again to relink. Samples on network shares are never opened
 automatically when a project loads; drop them on the plug-in to relink.
 
-**Where ChimChops keeps files, and how to clear them.** On every platform the copies in
+**Where ChimiChop keeps files, and how to clear them.** On every platform the copies in
 `Music/ChimChops/Samples` stay until you delete them, and on Windows and Linux (no clones) each one
 takes the full size of the sample. Projects store the copy's path, whose name is a SHA-256 checksum
 of the audio. Delete the folder whenever you like: projects whose original files are still in

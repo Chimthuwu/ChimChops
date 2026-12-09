@@ -63,9 +63,14 @@ void Theme::rebuild()
                     tone (stemPianoBase, settings), tone (stemOtherBase, settings) };
 
     // Electric cyan -> turquoise -> blue-violet -> magenta -> pink.
-    waveColours = { tone (juce::Colour (0xff22dcff), settings), tone (juce::Colour (0xff2ff0c8), settings),
-                    tone (juce::Colour (0xff6f6cff), settings), tone (juce::Colour (0xffff5cd2), settings),
-                    tone (juce::Colour (0xffff9ac4), settings) };
+    if (settings.multicolour)
+        waveColours = { tone (juce::Colour (0xff22dcff), settings), tone (juce::Colour (0xff2ff0c8), settings),
+                        tone (juce::Colour (0xff6f6cff), settings), tone (juce::Colour (0xffff5cd2), settings),
+                        tone (juce::Colour (0xffff9ac4), settings) };
+    else // calm: cyan and teal only, so cue markers, slices and pad colours stay the loudest things
+        waveColours = { tone (juce::Colour (0xff2cc4ea), settings), tone (juce::Colour (0xff2fd4d2), settings),
+                        tone (juce::Colour (0xff34dcc0), settings), tone (juce::Colour (0xff2fd0cc), settings),
+                        tone (juce::Colour (0xff2cc0e6), settings) };
 }
 
 juce::Colour Theme::padColour (int pad) const
@@ -267,7 +272,7 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
     const float glowAmount = theme ? theme->glow() : 0.35f;
 
     auto b = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
-    b.removeFromBottom (17.0f); // the value text box lives below the cap
+    // JUCE already excludes the value text box from these bounds, so the cap uses all of them.
     b.reduce (3.0f, 3.0f);
     const float r = juce::jmin (b.getWidth(), b.getHeight()) * 0.5f;
     if (r < 3.0f)

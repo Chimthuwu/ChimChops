@@ -215,6 +215,8 @@ struct Globals
     float gain = 1.0f;
     float filter = 0.0f;      // -1 low-pass .. 0 off .. +1 high-pass
     float velocity = 0.5f;    // velocity sensitivity 0..1
+    float attackMs = 0.0f;    // added to every pad's attack
+    float releaseMs = 0.0f;   // added to every pad's release
     bool mono = true;         // one pad at a time
     bool keysMode = false;
     int keysPad = 0;
@@ -413,8 +415,8 @@ public:
         const float pan = std::clamp (p.pan, -1.0f, 1.0f);
         v.gainL = g * std::cos ((pan + 1.0f) * 0.25f * 3.14159265f) * 1.41421356f;
         v.gainR = g * std::sin ((pan + 1.0f) * 0.25f * 3.14159265f) * 1.41421356f;
-        v.attackStep = 1.0f / std::max (1.0f, p.attackMs * 0.001f * (float) sr);
-        v.releaseSamples = std::max (1.0f, p.releaseMs * 0.001f * (float) sr);
+        v.attackStep = 1.0f / std::max (1.0f, (p.attackMs + c.g.attackMs) * 0.001f * (float) sr);
+        v.releaseSamples = std::max (1.0f, (p.releaseMs + c.g.releaseMs) * 0.001f * (float) sr);
         v.stemMask = p.stemMask;
         v.filter = std::clamp (p.filter, -1.0f, 1.0f);
     }

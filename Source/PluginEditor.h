@@ -50,6 +50,10 @@ public:
     // Used by the snapshot tool to capture states that would otherwise need a mouse.
     void setStemView (bool showStems) { wave.setStemView (showStems); refreshAll(); }
     void setAppearanceOpen (bool shouldBeOpen);
+    void setBankLayout (int layoutId, int visibleMask) { pads.restorePreferences (layoutId, visibleMask); resized(); refreshAll(); }
+    void floatBank (int bank) { openFloatingBank (bank); refreshAll(); }
+    void unfloatBank (int bank);
+    juce::Image floatingBankImage (int bank);
     void setWorkspaceTab (int tab) { workspace.setTab ((ui::WorkspacePanel::Tab) juce::jlimit (0, 2, tab)); refreshAll(); }
 
 private:

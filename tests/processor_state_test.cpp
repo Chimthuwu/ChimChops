@@ -283,6 +283,114 @@ static void testSliceWorkflow (const juce::File& wav)
            && ! restored.getPad (second).reverse, "reverse toggles a reversed selection back to forward");
 }
 
+
+// Clipboard, slice creation and the empty-pad settings that must survive it.
+static bool loadTrack (FlayrChopProcessor& proc, const juce::File& f)
+{
+    const auto before = proc.getSample();
+    proc.loadFile (f);
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    while (proc.getSample() == before || proc.getBusy() != FlayrChopProcessor::Busy::None)
+    {
+        if (juce::Time::getMillisecondCounterHiRes() - t0 > 60000)
+            return false;
+        pump (0.02);
+    }
+    pump (0.05);
+    return true;
+}
+
+static void testClipboardAndEmptySettings (const juce::File& longWav, const juce::File& shortWav)
+{
+    FlayrChopProcessor proc;
+    proc.prepareToPlay (48000.0, 256);
+    CHECK (loadTrack (proc, longWav), "clipboard: track did not load");
+    if (! proc.hasSample())
+        return;
+    proc.snapUI = false;
+
+    auto put = [&] (int pad, double cue) {
+        chop::Pad p = proc.getPad (pad);
+        p.cue = cue;
+        proc.setPad (pad, p);
+    };
+    put (20, 3.0);
+    put (22, 4.0);
+    put (23, 4.5);
+
+    CHECK (! proc.canPastePadsAt (30), "clipboard: an empty clipboard cannot paste");
+    proc.copyPadsToClipboard ({ 0 + 60 }); // an empty pad is not copyable
+    CHECK (! proc.canPastePadsAt (30), "clipboard: empty pads are not copied");
+
+    proc.copyPadsToClipboard ({ 20 });
+    CHECK (proc.canPastePadsAt (40) && proc.canPastePadsAt (chop::kNumPads - 1), "clipboard: single pad pastes at the last valid slot");
+    CHECK (! proc.canPastePadsAt (chop::kNumPads) && ! proc.canPastePadsAt (-1), "clipboard: destinations outside the pads are rejected");
+    proc.pastePadsAt (40);
+    CHECK (near (proc.getPad (40).cue, 3.0) && proc.getPad (20).hasCue(), "clipboard: single copy keeps the source");
+
+    // Non-contiguous / sparse selections keep their relative positions, across banks.
+    proc.copyPadsToClipboard ({ 23, 20, 22 });
+    CHECK (proc.canPastePadsAt (30), "clipboard: sparse selection pastes");
+    CHECK (! proc.canPastePadsAt (chop::kNumPads - 3), "clipboard: the whole group must fit");
+    CHECK (proc.canPastePadsAt (chop::kNumPads - 4), "clipboard: the last valid group destination");
+    proc.pastePadsAt (30);
+    CHECK (near (proc.getPad (30).cue, 3.0) && ! proc.getPad (31).hasCue() && near (proc.getPad (32).cue, 4.0)
+           && near (proc.getPad (33).cue, 4.5), "clipboard: relative offsets are preserved");
+    proc.pastePadsAt (14); // crosses from bank A into bank B
+    CHECK (near (proc.getPad (14).cue, 3.0) && near (proc.getPad (16).cue, 4.0) && near (proc.getPad (17).cue, 4.5),
+           "clipboard: paste across a bank boundary");
+    proc.pastePadsAt (40); // replaces the populated destination
+    CHECK (near (proc.getPad (40).cue, 3.0) && near (proc.getPad (42).cue, 4.0), "clipboard: populated destinations are replaced");
+
+    // A different track: the clipboard belongs to the old audio.
+    proc.copyPadsToClipboard ({ 23 });
+    CHECK (proc.canPastePadsAt (50), "clipboard: ready before the track changes");
+    CHECK (loadTrack (proc, shortWav), "clipboard: second track did not load");
+    CHECK (! proc.canPastePadsAt (50), "clipboard: cleared when a new track loads");
+    proc.pastePadsAt (50);
+    CHECK (! proc.getPad (50).hasCue(), "clipboard: nothing is pasted after a track change");
+    const double shortLen = proc.getSample()->lengthSec();
+    for (int i = 0; i < chop::kNumPads; ++i)
+        if (proc.getPad (i).hasCue())
+            CHECK (proc.getPad (i).cue < shortLen, "clipboard: pad %d lies inside the new audio", i);
+
+    // Empty-pad settings survive every slice-creation path.
+    CHECK (loadTrack (proc, longWav), "empty settings: reload failed");
+    proc.snapUI = false;
+    auto configure = [&] (int pad) {
+        chop::Pad p = proc.getPad (pad);
+        p.gainDb = -6.0f; p.pan = 0.5f; p.filter = 0.4f; p.attackMs = 7.0f; p.releaseMs = 120.0f;
+        p.keyShift = 3.0f; p.stretch = 25.0f;
+        proc.setPad (pad, p);
+    };
+    auto intact = [&] (int pad) {
+        const auto p = proc.getPad (pad);
+        return p.gainDb == -6.0f && p.pan == 0.5f && p.filter == 0.4f && p.attackMs == 7.0f
+            && p.releaseMs == 120.0f && p.keyShift == 3.0f && p.stretch == 25.0f;
+    };
+    constexpr int a = 52, b = 53, c = 54;
+    configure (a); configure (b); configure (c);
+    CHECK (! proc.getPad (a).hasCue() && intact (a), "empty settings: configuring an empty pad leaves it empty");
+
+    proc.setPlayhead (2.0);
+    proc.setCueAtPlayhead (a);
+    CHECK (near (proc.getPad (a).cue, 2.0) && intact (a), "empty settings: create at playhead keeps the settings");
+    CHECK (proc.undo() && ! proc.getPad (a).hasCue() && intact (a), "empty settings: undo returns to the configured empty pad");
+    CHECK (proc.redo() && near (proc.getPad (a).cue, 2.0) && intact (a), "empty settings: redo");
+
+    proc.assignSliceRange (b, 3.5, 4.25);
+    CHECK (near (proc.getPad (b).cue, 3.5) && near (proc.padEnd (b), 4.25) && intact (b),
+           "empty settings: range assignment keeps the settings");
+
+    proc.setPlayhead (1.1);
+    juce::AudioBuffer<float> audio (2, 256);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, proc.getPadNote (c), (juce::uint8) 100), 0);
+    proc.processBlock (audio, midi);
+    pump (0.15);
+    CHECK (proc.getPad (c).hasCue() && intact (c), "empty settings: a MIDI cue keeps the settings");
+}
+
 int main()
 {
     // Unbuffered, so a CI log that ends in a crash still shows the last section reached.
@@ -298,6 +406,7 @@ int main()
     const auto missing = dir.getChildFile ("gone/loop.wav");
 
     testSliceWorkflow (wav);
+    testClipboardAndEmptySettings (wav, writeWav (dir.getChildFile ("short.wav"), 2.0));
     {
         // Missing sample: save, reopen that save, save again. Nothing may be lost.
         FlayrChopProcessor a;

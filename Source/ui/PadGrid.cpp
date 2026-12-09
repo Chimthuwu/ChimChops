@@ -179,34 +179,36 @@ void PadCell::paint (juce::Graphics& g)
         g.fillPath (corner);
     }
 
+    // Text grows gently with the pad, so metadata stays legible in large banks.
+    const float k = juce::jlimit (1.0f, 1.35f, juce::jmin (b.getWidth() / 70.0f, b.getHeight() / 52.0f));
     auto inner = b.reduced (8.0f, 5.0f);
-    auto top = inner.removeFromTop (19.0f);
+    auto top = inner.removeFromTop (19.0f * k);
     g.setColour (p.hasCue() ? text : dim);
-    g.setFont (font (13.5f, true));
-    g.drawText (padLabel (i), top.removeFromLeft (32.0f), juce::Justification::topLeft, false);
+    g.setFont (font (13.5f * k, true));
+    g.drawText (padLabel (i), top.removeFromLeft (32.0f * k), juce::Justification::topLeft, false);
 
     // Keyboard key and MIDI note stack in the corner: both readable, neither competing with the
     // pad's identity.
     auto corner = top.removeFromRight (juce::jmax (18.0f, top.getWidth()));
     const juce::String keyName = juce::String::charToString ((juce::juce_wchar) padKeys[i % kPadsPerBank]).toUpperCase();
-    g.setFont (font (8.5f, true));
+    g.setFont (font (10.0f * k, true));
     g.setColour (p.hasCue() ? textMid : dim.withAlpha (0.75f));
     if (proc.bank == i / kPadsPerBank)
-        g.drawText (keyName, corner.removeFromTop (10.0f), juce::Justification::topRight, false);
-    g.setFont (font (8.0f));
+        g.drawText (keyName, corner.removeFromTop (11.5f * k), juce::Justification::topRight, false);
+    g.setFont (font (9.5f * k));
     g.setColour (dim);
     g.drawText (proc.getPadNote (i) >= 0 ? noteName (proc.getPadNote (i)) : juce::String ("--"),
-                corner.removeFromTop (9.0f), juce::Justification::topRight, false);
+                corner.removeFromTop (10.5f * k), juce::Justification::topRight, false);
 
     if (! p.hasCue())
     {
         g.setColour (dim.withAlpha (0.7f));
-        g.setFont (font (10.0f));
+        g.setFont (font (11.0f * k));
         g.drawText ("empty", inner, juce::Justification::bottomLeft, false);
         return;
     }
 
-    const auto bottom = inner.removeFromBottom (12.0f);
+    const auto bottom = inner.removeFromBottom (14.0f * k);
     if (inner.getHeight() >= 7.0f)
         paintThumbnail (g, inner.reduced (0.0f, 1.0f).toNearestInt());
 
@@ -220,8 +222,8 @@ void PadCell::paint (juce::Graphics& g)
                     juce::Justification::bottomLeft, false);
     }
     g.setColour (text);
-    g.setFont (monoFont (10.0f, true));
-    g.drawText (juce::String (length, 2) + "s", duration.removeFromLeft (36.0f), juce::Justification::bottomLeft, false);
+    g.setFont (monoFont (11.5f * k, true));
+    g.drawText (juce::String (length, 2) + "s", duration.removeFromLeft (42.0f * k), juce::Justification::bottomLeft, false);
 
     juce::String badges;
     if (p.mode == PadMode::Gate) badges << "G ";
@@ -232,7 +234,7 @@ void PadCell::paint (juce::Graphics& g)
     if (badges.isNotEmpty())
     {
         g.setColour (p.mode == PadMode::Trigger && ! p.reverse ? dim : proc.theme.accent().withAlpha (0.75f));
-        g.setFont (font (8.5f, true));
+        g.setFont (font (9.5f * k, true));
         g.drawText (badges.trim(), duration, juce::Justification::bottomRight, false);
     }
 }
@@ -517,11 +519,12 @@ void PadGrid::resized()
     menu.setBounds (header.removeFromRight (24).reduced (1, 2));
     hide.setBounds (header.removeFromRight (69).reduced (1, 2));
     action.setBounds (header.removeFromRight (juce::jmin (140, header.getWidth() - 51)).reduced (1, 2));
-    const int cellW = r.getWidth() / 4, cellH = r.getHeight() / 4;
     for (int i = 0; i < kPadsPerBank; ++i)
     {
         const int col = i % 4, row = 3 - i / 4;
-        cells[(size_t) i]->setBounds (r.getX() + col * cellW, r.getY() + row * cellH, cellW, cellH);
+        const int x0 = r.getWidth() * col / 4, x1 = r.getWidth() * (col + 1) / 4;
+        const int y0 = r.getHeight() * row / 4, y1 = r.getHeight() * (row + 1) / 4;
+        cells[(size_t) i]->setBounds (r.getX() + x0, r.getY() + y0, x1 - x0, y1 - y0);
     }
 }
 
@@ -733,16 +736,22 @@ void PadBanks::resized()
 
     const int cols = columnsForWidth (area.getWidth(), count);
     const int rows = (count + cols - 1) / cols;
-    const int bankHeight = juce::jmax (0, (area.getHeight() - bankSpacing * (rows - 1)) / rows);
-    const int bankWidth = juce::jmin (cols == 1 ? 620 : 760,
-                                      juce::jmax (0, (area.getWidth() - bankSpacing * (cols - 1)) / cols));
+    // Every visible bank shares the whole area; the integer remainder is spread over the first
+    // rows / columns so no strip is left unused.
+    auto edge = [] (int total, int spacing, int n, int i) {
+        const int usable = juce::jmax (0, total - spacing * (n - 1));
+        return (usable * i) / n + spacing * i;
+    };
     int position = 0;
     for (int b = 0; b < kNumBanks; ++b)
         if (showsBank (b))
         {
-            grids[(size_t) b]->setBounds (area.getX() + (position % cols) * (bankWidth + bankSpacing),
-                                         area.getY() + (position / cols) * (bankHeight + bankSpacing),
-                                         bankWidth, bankHeight);
+            const int col = position % cols, row = position / cols;
+            const int x0 = edge (area.getWidth(), bankSpacing, cols, col);
+            const int x1 = edge (area.getWidth(), bankSpacing, cols, col + 1) - bankSpacing;
+            const int y0 = edge (area.getHeight(), bankSpacing, rows, row);
+            const int y1 = edge (area.getHeight(), bankSpacing, rows, row + 1) - bankSpacing;
+            grids[(size_t) b]->setBounds (area.getX() + x0, area.getY() + y0, x1 - x0, y1 - y0);
             ++position;
         }
 }

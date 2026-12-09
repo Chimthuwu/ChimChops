@@ -7,10 +7,10 @@ namespace ui
 namespace
 {
 constexpr int tabHeight = 28, tabSpacing = 7, sectionSpacing = 8;
-constexpr int globalMinHeight = 252;
+constexpr int globalMinHeight = 372;
 
 int inspectorWidth (int width) { return juce::jlimit (330, 478, width * 35 / 100); }
-int dockWidth (int width) { return juce::jlimit (342, 580, width * 39 / 100); }
+int dockWidth (int width) { return juce::jlimit (342, 760, width * 44 / 100); }
 } // namespace
 
 WorkspacePanel::WorkspacePanel (FlayrChopProcessor& p, PadBanks& padBanks, PadInspector& padPanel,
@@ -100,7 +100,7 @@ void WorkspacePanel::resized()
         const auto side = r.removeFromRight (dockWidth (r.getWidth()));
         r.removeFromRight (sectionSpacing);
         global.setBounds (r);
-        dock.setBounds (side.withHeight (dock.preferredHeight (side.getWidth())));
+        dock.setBounds (side); // the compact mixer takes the whole column
     }
     else
         stems.setBounds (r);

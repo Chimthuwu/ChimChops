@@ -591,9 +591,12 @@ void Waveform::showMenu (double t, int target, bool atPointer)
         m.addSeparator();
     }
     m.addItem (1, empty >= 0 ? "Add cue here (" + padLabel (empty) + ")" : "Add cue (all pads used)", empty >= 0);
-    m.addItem (2, "Move " + padLabel (sel) + " cue here");
-    m.addItem (3, "Set " + padLabel (sel) + " end here", slice.hasCue() && t > slice.cue);
-    m.addItem (4, "Clear " + padLabel (sel) + " end", slice.end >= 0.0);
+    if (slice.hasCue())
+        m.addItem (2, "Move " + padLabel (sel) + " cue here");
+    if (slice.hasCue())
+        m.addItem (3, "Set " + padLabel (sel) + " end here", t > slice.cue);
+    if (slice.end >= 0.0)
+        m.addItem (4, "Clear " + padLabel (sel) + " end");
     m.addSeparator();
     m.addItem (9, "Mark range start here");
     m.addItem (10, "Mark range end here", rangeAnchor >= 0.0);
@@ -615,9 +618,11 @@ void Waveform::showMenu (double t, int target, bool atPointer)
             proc.setCue (empty, t);
             proc.select (empty, false);
         }
-        if (r == 2) proc.setCue (sel, t);
-        if (r == 3) proc.setEnd (sel, t);
-        if (r == 4) proc.setEnd (sel, -1.0);
+        // The menu may have been open a while: re-check the target before touching it.
+        const auto current = proc.getPad (sel);
+        if (r == 2 && current.hasCue()) proc.setCue (sel, t);
+        if (r == 3 && current.hasCue() && t > current.cue) proc.setEnd (sel, t);
+        if (r == 4 && current.hasCue() && current.end >= 0.0) proc.setEnd (sel, -1.0);
         if (r == 5) wave->resetView();
         if (r == 6) proc.deletePads ({ sel });
         if (r == 7) proc.reverseSlices ({ sel });

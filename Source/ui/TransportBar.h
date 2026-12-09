@@ -19,6 +19,22 @@ private:
     FlayrChopProcessor& proc;
 };
 
+// Small vector-drawn icon buttons for the header (undo, redo, volume): no emoji, no font glyphs.
+class IconButton : public juce::Button
+{
+public:
+    enum class Kind { Undo, Redo, Volume };
+    IconButton (FlayrChopProcessor& p, Kind k, const juce::String& tip) : juce::Button (tip), proc (p), kind (k)
+    {
+        setTooltip (tip);
+    }
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+
+private:
+    FlayrChopProcessor& proc;
+    Kind kind;
+};
+
 // Source and transport: sample name, load/export, play/stop and the position readout, plus
 // background work status. It stays one shallow strip so the waveform keeps the height.
 class TransportBar : public juce::Component
@@ -33,12 +49,16 @@ public:
     void updatePosition (double seconds, double length);
     static constexpr int barHeight = 80;
 
-    std::function<void()> onLoad, onExport, onKit, onPlayToggle, onCancel, onAppearance;
+    std::function<void()> onLoad, onExport, onKit, onPlayToggle, onCancel, onAppearance, onUndo, onRedo;
     juce::Rectangle<int> gearBounds() const { return gear.getBounds(); }
 
 private:
     FlayrChopProcessor& proc;
     GearButton gear { proc };
+    IconButton undoBtn { proc, IconButton::Kind::Undo, "Undo (Ctrl/Cmd+Z)" };
+    IconButton redoBtn { proc, IconButton::Kind::Redo, "Redo (Ctrl/Cmd+Shift+Z)" };
+    IconButton volumeBtn { proc, IconButton::Kind::Volume, "Master volume" };
+    void showVolume();
     juce::ImageComponent logo;
     juce::TextButton loadBtn { "LOAD" }, exportBtn { "EXPORT" }, kitBtn { "KIT" }, playBtn { "PLAY" }, cancelBtn { "CANCEL" };
     juce::Label fileLabel, metaLabel, statusLabel, timeLabel;

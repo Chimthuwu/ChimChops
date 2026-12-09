@@ -37,6 +37,7 @@ private:
     juce::TextButton resetBtn { "RESET" };
     juce::TextButton flayrBtn { "FLAYR" }, ultraBtn { "ULTRAVIOLET" }, cyberBtn { "CYBER" };
     juce::TextButton closeBtn { "x" };
+    juce::TextButton multicolourBtn { "MULTICOLOUR WAVEFORM" };
 
     juce::Rectangle<int> previewArea;
     bool updating = false;

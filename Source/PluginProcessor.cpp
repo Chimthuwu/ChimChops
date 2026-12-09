@@ -93,7 +93,7 @@ juce::String padName (int i)
 class FlayrChopProcessor::JobThread final : private juce::Thread
 {
 public:
-    explicit JobThread (std::function<void()> fn) : juce::Thread ("ChimChops worker", 8 * 1024 * 1024), body (std::move (fn))
+    explicit JobThread (std::function<void()> fn) : juce::Thread ("ChimiChop worker", 8 * 1024 * 1024), body (std::move (fn))
     {
         if (! startThread())
             throw std::runtime_error ("can't start the worker thread");
@@ -119,6 +119,8 @@ FlayrChopProcessor::FlayrChopProcessor()
     rawVolume = apvts.getRawParameterValue ("volume");
     rawFilter = apvts.getRawParameterValue ("filter");
     rawVelocity = apvts.getRawParameterValue ("velocity");
+    rawAttack = apvts.getRawParameterValue ("attack");
+    rawRelease = apvts.getRawParameterValue ("release");
     rawMono = apvts.getRawParameterValue ("mono");
     rawKeys = apvts.getRawParameterValue ("keys");
     rawQuantize = apvts.getRawParameterValue ("quantize");
@@ -167,6 +169,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout FlayrChopProcessor::createLa
                                                         NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "velocity", 1 }, "Velocity Sensitivity",
                                                         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pct));
+    // Global envelope offsets, added to every pad's own attack / release (0 = pads play as set).
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "attack", 1 }, "Global Attack",
+                                                        NormalisableRange<float> (0.0f, 1000.0f, 0.1f, 0.4f), 0.0f,
+                                                        AudioParameterFloatAttributes().withLabel ("ms")));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "release", 1 }, "Global Release",
+                                                        NormalisableRange<float> (0.0f, 2000.0f, 0.1f, 0.4f), 0.0f,
+                                                        AudioParameterFloatAttributes().withLabel ("ms")));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "mono", 1 }, "Mono", true));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "keys", 1 }, "Keys Mode", false));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "quantize", 1 }, "Quantize", kQuantize, 0));
@@ -211,6 +220,8 @@ Globals FlayrChopProcessor::readGlobals() const
     g.gain = juce::Decibels::decibelsToGain (finiteOr (rawVolume->load(), 0.0f), -47.9f);
     g.filter = juce::jlimit (-1.0f, 1.0f, finiteOr (rawFilter->load(), 0.0f) / 100.0f);
     g.velocity = juce::jlimit (0.0f, 1.0f, finiteOr (rawVelocity->load(), 30.0f) / 100.0f);
+    g.attackMs = juce::jlimit (0.0f, 1000.0f, finiteOr (rawAttack->load(), 0.0f));
+    g.releaseMs = juce::jlimit (0.0f, 2000.0f, finiteOr (rawRelease->load(), 0.0f));
     g.mono = rawMono->load() > 0.5f;
     g.keysMode = rawKeys->load() > 0.5f;
     g.keysPad = keysPadAudio.load (std::memory_order_relaxed);
@@ -1095,6 +1106,7 @@ void FlayrChopProcessor::applyPadState (const juce::ValueTree& st)
 void FlayrChopProcessor::applyLoaded (std::shared_ptr<LoadedSample> loaded, bool keepPads)
 {
     sample = loaded;
+    padClipboard.clear(); // copied cues belong to the previous audio
     missingFile = juce::File();
     refinedFromStems = false;
     const auto& a = loaded->analysis;
@@ -1142,7 +1154,7 @@ static bool downloadModel (const std::string& path, std::atomic<float>& progress
     {
         error = "couldn't reach the model download (HTTP " + juce::String (status) + ")";
 #if JUCE_LINUX
-        error << ". Run scripts/fetch-model.sh from the ChimChops source to install it.";
+        error << ". Run scripts/fetch-model.sh from the ChimiChop source to install it.";
 #endif
         return false;
     }
@@ -1573,12 +1585,7 @@ void FlayrChopProcessor::setCueAtPlayhead (int pad)
     const bool wasEmpty = ! p.hasCue();
     p.cue = juce::jlimit (0.0, juce::jmax (0.0, sample->lengthSec() - 0.01), t);
     p.end = -1.0;
-    if (wasEmpty)
-    {
-        const auto keep = p;
-        p = Pad {};
-        p.cue = keep.cue;
-    }
+    // Settings configured on an empty pad (level, pan, filter, ...) stay: only the cue changes.
     setPad (pad, p, wasEmpty ? "Create slice" : "Move cue");
     select (pad, false);
 }
@@ -1595,7 +1602,7 @@ void FlayrChopProcessor::assignSliceRange (int pad, double start, double end)
         || ! std::isfinite (start) || ! std::isfinite (end))
         return;
     const auto length = sample->lengthSec();
-    Pad p;
+    Pad p = pads[(size_t) pad]; // keep whatever was configured on the empty destination
     p.cue = juce::jlimit (0.0, length, start);
     p.end = juce::jlimit (0.0, length, end);
     if (p.end - p.cue < 0.005)
@@ -1607,6 +1614,19 @@ void FlayrChopProcessor::assignSliceRange (int pad, double start, double end)
 bool FlayrChopProcessor::reverseSlices (const std::vector<int>& which)
 {
     return toggleSliceFlag (which, &Pad::reverse, "Reverse slices");
+}
+
+bool FlayrChopProcessor::allSlicesRepitch() const
+{
+    bool any = false;
+    for (const auto& p : pads)
+        if (p.hasCue())
+        {
+            if (! p.repitch)
+                return false;
+            any = true;
+        }
+    return any;
 }
 
 bool FlayrChopProcessor::toggleSliceRepitch (const std::vector<int>& which)
@@ -1686,8 +1706,9 @@ void FlayrChopProcessor::drainCueHits()
         double t = hit.second;
         if (snapUI && sampler.isPreviewing())
             t = liveCueTime (sample->analysis, t);
-        Pad p;
+        Pad p = pads[(size_t) hit.first];
         p.cue = juce::jlimit (0.0, sample->lengthSec() - 0.01, t);
+        p.end = -1.0;
         setPad (hit.first, p);
         selection.reset();
         selection.set ((size_t) hit.first);
@@ -1788,8 +1809,13 @@ void FlayrChopProcessor::copyPadsToClipboard (const std::vector<int>& from)
 
 bool FlayrChopProcessor::canPastePadsAt (int toFirst) const
 {
-    return ! padClipboard.empty() && juce::isPositiveAndBelow (toFirst, kNumPads)
-        && toFirst + padClipboard.back().first < kNumPads;
+    if (sample == nullptr || padClipboard.empty() || ! juce::isPositiveAndBelow (toFirst, kNumPads))
+        return false;
+    const double length = sample->lengthSec();
+    for (const auto& [offset, pad] : padClipboard)
+        if (toFirst + offset >= kNumPads || ! (pad.cue < length - 0.01)) // cue must still be inside this audio
+            return false;
+    return true;
 }
 
 void FlayrChopProcessor::pastePadsAt (int toFirst)
@@ -1802,6 +1828,8 @@ void FlayrChopProcessor::pastePadsAt (int toFirst)
     {
         const int dest = toFirst + offset;
         pads[(size_t) dest] = pad;
+        if (pads[(size_t) dest].end > sample->lengthSec())
+            pads[(size_t) dest].end = -1.0; // an explicit end past this audio falls back to the automatic one
         selection.set ((size_t) dest);
     }
     selectedPad = toFirst + padClipboard.front().first;
@@ -2166,7 +2194,7 @@ bool FlayrChopProcessor::loadKit (const juce::File& file, juce::String& error)
     auto xml = parseState (data.getData(), (int) data.getSize());
     if (xml == nullptr || ! xml->hasTagName ("FlayrChop"))
     {
-        error = "That isn't a ChimChops kit";
+        error = "That isn't a ChimiChop kit";
         return false;
     }
     const auto root = juce::ValueTree::fromXml (*xml);
@@ -2303,6 +2331,7 @@ juce::ValueTree FlayrChopProcessor::buildUiState() const
     ui.setProperty ("saturation", (double) appearance.saturation, nullptr);
     ui.setProperty ("contrast", (double) appearance.contrast, nullptr);
     ui.setProperty ("glow", (double) appearance.glow, nullptr);
+    ui.setProperty ("multicolour", appearance.multicolour, nullptr);
     return ui;
 }
 
@@ -2397,7 +2426,7 @@ void FlayrChopProcessor::setStateInformation (const void* data, int sizeInBytes)
     catch (...)
     {
         if (onMessageThread()) // the status belongs to the message thread
-            status = "This project's ChimChops state couldn't be read";
+            status = "This project's ChimiChop state couldn't be read";
     }
 }
 
@@ -2441,7 +2470,7 @@ void FlayrChopProcessor::restoreState (const void* data, int sizeInBytes)
         }
         catch (...) // same as setStateInformation: never into the message loop
         {
-            status = "This project's ChimChops state couldn't be read";
+            status = "This project's ChimiChop state couldn't be read";
         }
     });
 }
@@ -2539,6 +2568,7 @@ void FlayrChopProcessor::applyState (const juce::XmlElement& xml)
     readAppearance (ui, "contrast", ui::ThemeSettings::contrastMin, ui::ThemeSettings::contrastMax,
                     appearance.contrast);
     readAppearance (ui, "glow", ui::ThemeSettings::glowMin, ui::ThemeSettings::glowMax, appearance.glow);
+    appearance.multicolour = (bool) ui.getProperty ("multicolour", true);
     theme.setSettings (appearance);
 
     const auto s = cleanSampleState (root.getChildWithName ("Sample"));

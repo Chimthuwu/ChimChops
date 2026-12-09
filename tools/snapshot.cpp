@@ -7,6 +7,7 @@
 // "sizes" also writes the empty state, -compact (1000x700), -expanded (1600x1000), -multi (a
 // mixed-value multi-selection), the PAD/GLOBAL/STEMS workspaces, the STEMS waveform view, and the
 // appearance popover, so the layout can be compared at several host window sizes and states.
+#include <tuple>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
@@ -205,6 +206,49 @@ int main (int argc, char** argv)
             e->setWorkspaceTab (2);
             writeShot ("-stems-tab");
             e->setWorkspaceTab (0);
+        }
+
+        // Bank layouts on the PAD workspace, a detached bank, and the extremes of the window.
+        if (e != nullptr)
+        {
+            e->setWorkspaceTab (0);
+            e->setBankLayout (1, 0b0001);
+            writeShot ("-banks-single");
+            e->setBankLayout (2, 0b0011);
+            writeShot ("-banks-two");
+            e->setBankLayout (3, 0b1111);
+            writeShot ("-banks-2x2");
+            e->setBankLayout (4, 0b1111);
+            writeShot ("-banks-all");
+
+            e->setBankLayout (2, 0b0011);
+            e->floatBank (1);
+            writeShot ("-banks-floating");
+            const auto bankImage = e->floatingBankImage (1);
+            if (bankImage.isValid())
+            {
+                juce::File f (outPath.upToLastOccurrenceOf (".", false, false) + "-banks-floating-window.png");
+                f.deleteFile();
+                juce::FileOutputStream os (f);
+                juce::PNGImageFormat().writeImageToStream (bankImage, os);
+                std::printf ("wrote %s (%dx%d)\n", f.getFullPathName().toRawUTF8(), bankImage.getWidth(), bankImage.getHeight());
+            }
+            e->unfloatBank (1);
+            e->setBankLayout (2, 0b0011);
+
+            for (auto [w, h, tag] : { std::tuple<int, int, const char*> { ed->getConstrainer()->getMinimumWidth(), ed->getConstrainer()->getMinimumHeight(), "min" }, { 1600, 1000, "max" } })
+            {
+                ed->setSize (w, h);
+                e->refreshAll();
+                e->setWorkspaceTab (1);
+                writeShot (juce::String ("-global-") + tag);
+                e->setWorkspaceTab (2);
+                writeShot (juce::String ("-stems-") + tag + "-tab");
+                e->setWorkspaceTab (0);
+                writeShot (juce::String ("-pad-") + tag);
+            }
+            ed->setSize (1240, 860);
+            e->refreshAll();
         }
 
         // The appearance popover, at the default size.

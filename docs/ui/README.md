@@ -6,17 +6,31 @@ multi-selection and the appearance popover.
 
 | File | Size | State |
 |---|---|---|
-| `after-empty.png` | 1240 × 860 | Nothing loaded: drop affordance, empty pads, PAD workspace |
-| `before.png` / `after.png` | 1180 × 780 / 1240 × 860 | Track loaded, auto-chopped, pad A3 selected |
-| `before-compact.png` / `after-compact.png` | 1000 × 700 | Minimum supported window: compact header, every workspace section still reachable |
-| `before-expanded.png` / `after-expanded.png` | 1600 × 1000 | Expanded window: taller waveform, larger pads |
-| `before-multi.png` / `after-multi.png` | 1180 × 780 / 1240 × 860 | Pads A3 and A6 selected with different level, pan and mode |
-| `after-pad.png` | 1240 × 860 | PAD workspace: identity, sound controls, playback, stem masks |
-| `after-global.png` | 1240 × 860 | GLOBAL workspace: level/filter/velocity, mono/keys/follow, quantise, auto-chop |
-| `after-stems-tab.png` | 1240 × 860 | STEMS workspace: the channel rack inside the contextual panel |
+| `after-empty.png` | 1240 × 865 | Nothing loaded: drop affordance, empty pads, PAD workspace |
+| `after.png` | 1240 × 865 | Track loaded, auto-chopped, pad A3 selected |
+| `after-banks-single.png` | 1240 × 865 | PAD, Single bank: the bank fills the whole bank area, no unused strip beside it |
+| `after-banks-two.png` | 1240 × 865 | PAD, Two Banks: the area is shared evenly |
+| `after-banks-2x2.png` / `after-banks-all.png` | 1240 × 949 | PAD, 2x2 and All Banks: four banks share the area, no width cap |
+| `after-banks-floating.png` | 1240 × 949 | Bank B detached: the main editor gives Bank A the freed space |
+| `after-banks-floating-window.png` | 680 × 591 | The detached Bank B window itself |
+| `after-pad.png` | 1240 × 860 | PAD workspace with a multi-selection |
+| `after-pad-min.png` / `after-pad-max.png` | 1040 × 865 / 1600 × 1000 | PAD at the minimum and an expanded window |
+| `after-global.png` | 1240 × 860 | GLOBAL workspace: two rows of knobs (volume, filter, velocity / pitch, attack, release), toggle group with STRETCH/REPITCH, Quantize, Auto-Chop section, and the four-stem compact mixer in a 2×2 arrangement filling the column |
+| `after-global-min.png` / `after-global-max.png` | 1040 × 865 / 1600 × 1000 | GLOBAL at the minimum and an expanded window (controls and mixer scale with the height) |
+| `after-stems-tab.png` | 1240 × 860 | STEMS workspace: the dedicated four-across channel rack |
+| `after-stems-min-tab.png` / `after-stems-max-tab.png` | 1040 × 865 / 1600 × 1000 | STEMS at the minimum and an expanded window |
 | `after-stems.png` | 1240 × 860 | STEMS waveform view: one lane per separated stem, last stem muted |
-| `after-appearance.png` | 1240 × 860 | Appearance popover over the default palette |
+| `after-compact.png` | 1000 × 700 | Compact host window |
+| `after-expanded.png` | 1600 × 1000 | Expanded window: taller waveform, larger pads |
+| `after-multi.png` | 1240 × 860 | Pads A3 and A6 selected with different level, pan and mode |
+| `after-appearance.png` | 1240 × 860 | Appearance popover, including the multicolour waveform toggle |
 | `after-ultraviolet.png` | 1240 × 860 | The Ultraviolet palette applied to the whole interface |
+
+All current captures use a 35 second, 96 BPM synthetic loop (drums, bass, chords and a lead) with
+four stems separated by the real Demucs model. They are off-screen renders, not DAW-host captures,
+and the loop is synthetic rather than a recording. The default waveform is the rainbow
+cyan-to-pink gradient; the *Multicolour waveform* appearance toggle switches it to a calmer cyan/teal.
+The window minimum is layout dependent (the editor raises it when 2x2 or All Banks need more rows).
 
 The `before-*` captures are the pre-overhaul editor and were taken at 1180 × 780; the default window
 grew to 1240 × 860 so the contextual workspace fits without scrolling at the default size.
@@ -46,5 +60,6 @@ build-windows/FlayrChopSnapshot_artefacts/Release/FlayrChopSnapshot.exe \
 ```
 
 The `sizes` argument writes `-empty`, `-compact`, `-expanded`, `-multi`, `-stems`, `-pad`,
-`-global`, `-stems-tab`, `-appearance` and `-ultraviolet` as well. The snapshot tool also plays
+`-global`, `-stems-tab`, `-appearance` and `-ultraviolet` as well, plus the `-banks-*` layouts, the
+detached bank, and `-pad|-global|-stems` at the minimum (`-min`) and expanded (`-max`) sizes. The snapshot tool also plays
 every populated pad into a WAV and runs the cue/state workflow checks.
