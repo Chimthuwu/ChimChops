@@ -52,7 +52,7 @@ stems you want.
 
 ## The interface
 
-One window, three contextual workspaces under the waveform. The waveform stays the centre of the
+One window, four contextual workspaces under the waveform. The waveform stays the centre of the
 instrument; the workspace below it changes with what you are doing.
 
 ![PAD workspace, Two Banks](docs/ui/after-banks-two.png)
@@ -61,6 +61,18 @@ instrument; the workspace below it changes with what you are doing.
   share it evenly, and 2x2 or All Banks lay all four out together. Any bank can be popped out into
   its own always-on-top window and brought back. Pad names, durations and keys scale with the pad.
   The inspector on the right edits the selected pads, or every selected pad at once.
+- **PATTERN.** Sixteen built-in rhythms (arpeggios: Up, Down, Up-Down, Random, 8ths, Gallop,
+  Offbeat, 3-3-2, Stutter; drum grooves: Four on Floor, Boom Bap, Half-Time, Breakbeat, Trap Hats)
+  that play your pads. Push a tile and it starts, in time with the host tempo and position
+  (free-running at the track tempo when the host is stopped). The pads it plays are the selected
+  pads (two or more), otherwise every chopped pad in the current bank, taken in order: arpeggios
+  walk through them, drum grooves read them as kick, snare, hat. Rate (1/8, 1/16, 1/32, triplets)
+  and gate are adjustable. Pull the **DRAG MIDI** chip into your DAW's piano roll or a MIDI track
+  to get the same pattern as a MIDI clip on the pads' keys (saved in `Music/ChimChops/Patterns`),
+  ready to edit.
+
+![PATTERN workspace](docs/ui/after-pattern.png)
+
 - **GLOBAL.** Volume, filter and velocity, then **Pitch** (the same transpose as the key target),
   **Attack** and **Release** (added to every pad's own envelope, 0 = as set), and the **Mono**,
   **Keys**, **Follow** and **Stretch / Repitch** toggles. Stretch / Repitch switches every slice

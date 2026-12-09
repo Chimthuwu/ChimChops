@@ -127,6 +127,7 @@ set(FLAYR_CHOP_SOURCES
     Source/ui/WaveformView.cpp
     Source/ui/PadGrid.cpp
     Source/ui/PadInspector.cpp
+    Source/ui/PatternPanel.cpp
     Source/ui/StemMixer.cpp
     Source/ui/GlobalPanel.cpp
     Source/ui/WorkspacePanel.cpp

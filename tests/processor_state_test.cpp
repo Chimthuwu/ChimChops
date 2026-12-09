@@ -391,6 +391,118 @@ static void testClipboardAndEmptySettings (const juce::File& longWav, const juce
     CHECK (proc.getPad (c).hasCue() && intact (c), "empty settings: a MIDI cue keeps the settings");
 }
 
+
+// Built-in rhythmic patterns: definitions, live playback on the pads, and the exported MIDI clip.
+static void testPatterns (const juce::File& wav, const juce::File& dir)
+{
+    const auto& patterns = chop::builtInPatterns();
+    CHECK (patterns.size() >= 12, "patterns: a useful library (%d)", (int) patterns.size());
+    for (const auto& pat : patterns)
+    {
+        CHECK (pat.count > 0 && pat.steps == 16, "patterns: %s has events on a one-bar loop", pat.name);
+        bool valid = true;
+        for (int i = 0; i < pat.count; ++i)
+            valid = valid && pat.events[(size_t) i].step < pat.steps && pat.events[(size_t) i].velocity >= 1
+                    && pat.events[(size_t) i].velocity <= 127 && pat.events[(size_t) i].length > 0.0f;
+        CHECK (valid, "patterns: %s events are in range", pat.name);
+    }
+    // Motion order: up walks the pads, down walks them backwards, up-down bounces without repeating.
+    CHECK (chop::motionSlot (chop::Motion::Up, 5, 4) == 1 && chop::motionSlot (chop::Motion::Down, 0, 4) == 3,
+           "patterns: up and down motion");
+    int bounce[8];
+    for (int k = 0; k < 8; ++k)
+        bounce[k] = chop::motionSlot (chop::Motion::UpDown, k, 4);
+    CHECK (bounce[0] == 0 && bounce[3] == 3 && bounce[4] == 2 && bounce[5] == 1 && bounce[6] == 0 && bounce[7] == 1,
+           "patterns: up-down bounces (0 1 2 3 2 1 0 1)");
+    CHECK (chop::motionSlot (chop::Motion::Up, 3, 1) == 0, "patterns: one pad always plays slot 0");
+    CHECK (chop::seamlessLoops (patterns[0], 4) == 1 && chop::seamlessLoops (patterns[2], 4) >= 1, "patterns: loop counts");
+
+    FlayrChopProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    CHECK (loadTrack (proc, wav), "patterns: track did not load");
+    if (! proc.hasSample())
+        return;
+    proc.snapUI = false;
+
+    proc.select (3, false);
+    proc.refreshPatternSources();
+    const auto bankPads = proc.getPatternSources();
+    CHECK (bankPads.size() >= 4, "patterns: a single selected pad arpeggiates the bank (%d pads)", (int) bankPads.size());
+    proc.select (2, false);
+    proc.select (5, true);
+    proc.select (9, true);
+    proc.refreshPatternSources();
+    const auto chosen = proc.getPatternSources();
+    CHECK (chosen == std::vector<int> ({ 2, 5, 9 }), "patterns: two or more selected pads are the source");
+
+    // Running: the audio thread starts pads on its own.
+    proc.setPattern (0);
+    proc.setPatternRate (1);
+    CHECK (! proc.isPatternRunning(), "patterns: off until started");
+    juce::AudioBuffer<float> audio (2, 512);
+    juce::MidiBuffer midi;
+    proc.processBlock (audio, midi);
+    CHECK (audio.getMagnitude (0, 512) == 0.0f, "patterns: silent while stopped");
+    proc.setPatternRunning (true);
+    float peak = 0.0f;
+    for (int b = 0; b < 80; ++b)
+    {
+        midi.clear();
+        proc.processBlock (audio, midi);
+        peak = juce::jmax (peak, audio.getMagnitude (0, 512));
+    }
+    CHECK (peak > 0.0f, "patterns: a running pattern plays the pads");
+    CHECK (proc.getPatternStep() >= 0 && proc.getPatternStep() < 16, "patterns: the step indicator moves (%d)", proc.getPatternStep());
+
+    // Stopping silences the notes it started.
+    proc.setPatternRunning (false);
+    midi.clear();
+    proc.processBlock (audio, midi);
+    CHECK (proc.getPatternStep() == -1, "patterns: step indicator clears on stop");
+
+    // Exported MIDI: parses back, notes are the pads' keys, in the pattern's rhythm.
+    proc.setPattern (0);
+    const auto file = proc.exportPatternMidi (dir.getChildFile ("patterns"));
+    CHECK (file.existsAsFile() && file.hasFileExtension ("mid"), "patterns: a .mid file is written");
+    juce::MidiFile parsed;
+    juce::FileInputStream in (file);
+    CHECK (in.openedOk() && parsed.readFrom (in), "patterns: the file parses");
+    if (parsed.getNumTracks() > 0)
+    {
+        const auto* seq = parsed.getTrack (0);
+        int ons = 0;
+        bool keysOk = true, tempoSeen = false;
+        for (int i = 0; i < seq->getNumEvents(); ++i)
+        {
+            const auto& m = seq->getEventPointer (i)->message;
+            tempoSeen = tempoSeen || m.isTempoMetaEvent();
+            if (m.isNoteOn())
+            {
+                ++ons;
+                keysOk = keysOk && (m.getNoteNumber() == proc.getPadNote (2) || m.getNoteNumber() == proc.getPadNote (5)
+                                    || m.getNoteNumber() == proc.getPadNote (9));
+            }
+        }
+        const int loops = chop::seamlessLoops (patterns[0], 3);
+        CHECK (ons == 16 * loops, "patterns: %d notes for %d loops", ons, loops);
+        CHECK (keysOk, "patterns: exported notes are the selected pads' keys");
+        CHECK (tempoSeen, "patterns: the clip carries a tempo");
+        CHECK (parsed.getTimeFormat() == 960, "patterns: 960 ticks per quarter");
+    }
+
+    // Persisted choices survive a save and restore.
+    proc.setPattern (7);
+    proc.setPatternRate (2);
+    proc.setPatternGate (0.5f);
+    juce::MemoryBlock state;
+    proc.getStateInformation (state);
+    FlayrChopProcessor copy;
+    copy.prepareToPlay (48000.0, 512);
+    copy.setStateInformation (state.getData(), (int) state.getSize());
+    CHECK (copy.getPattern() == 7 && copy.getPatternRate() == 2 && near (copy.getPatternGate(), 0.5), "patterns: settings are saved");
+    CHECK (! copy.isPatternRunning(), "patterns: a restored project does not start playing by itself");
+}
+
 int main()
 {
     // Unbuffered, so a CI log that ends in a crash still shows the last section reached.
@@ -406,6 +518,7 @@ int main()
     const auto missing = dir.getChildFile ("gone/loop.wav");
 
     testSliceWorkflow (wav);
+    testPatterns (wav, dir);
     testClipboardAndEmptySettings (wav, writeWav (dir.getChildFile ("short.wav"), 2.0));
     {
         // Missing sample: save, reopen that save, save again. Nothing may be lost.

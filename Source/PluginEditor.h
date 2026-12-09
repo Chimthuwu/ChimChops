@@ -54,7 +54,7 @@ public:
     void floatBank (int bank) { openFloatingBank (bank); refreshAll(); }
     void unfloatBank (int bank);
     juce::Image floatingBankImage (int bank);
-    void setWorkspaceTab (int tab) { workspace.setTab ((ui::WorkspacePanel::Tab) juce::jlimit (0, 2, tab)); refreshAll(); }
+    void setWorkspaceTab (int tab) { workspace.setTab ((ui::WorkspacePanel::Tab) juce::jlimit (0, 3, tab)); refreshAll(); }
 
 private:
     void timerCallback() override;
@@ -70,6 +70,8 @@ private:
     void runChop();
     void applyTheme();
     static juce::File slicesFolder();
+    static juce::File patternsFolder();
+    void dragPattern();
     void loadDropped (const juce::File&);
     void openFloatingBank (int);
     void reattachBank (int);
@@ -88,13 +90,14 @@ private:
     ui::StemMixer stems { proc };
     ui::PadInspector inspector { proc };
     ui::GlobalPanel global { proc };
+    ui::PatternPanel patternPanel { proc };
 
     ui::Waveform wave { proc };
     ui::Overview overview { proc, wave };
     ui::PadBanks pads { proc };
     ui::WaveformToolbar waveTools { proc };
     // Declared after the three sections it hosts, so they outlive it.
-    ui::WorkspacePanel workspace { proc, pads, inspector, global, stems };
+    ui::WorkspacePanel workspace { proc, pads, inspector, patternPanel, global, stems };
     ui::AppearancePanel appearance { proc };
     juce::TooltipWindow tooltips { this };
 

@@ -223,6 +223,8 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     inspector.onChanged = [this] { refreshAll(); };
     global.onChanged = [this] { refreshAll(); };
     global.onRunChop = [this] { runChop(); };
+    patternPanel.onChanged = [this] { refreshAll(); };
+    patternPanel.onDragOut = [this] { dragPattern(); };
     stems.onHeightChanged = [this] { resized(); };
 
     // The right-hand workspace hosts the three contextual sections; the editor only switches tabs.
@@ -370,6 +372,7 @@ void FlayrChopEditor::refreshAll()
     inspector.setRangeAvailable (wave.hasRange());
     inspector.refresh();
     global.refresh();
+    patternPanel.refresh();
 
     if (proc.hasSample())
     {
@@ -475,6 +478,8 @@ void FlayrChopEditor::timerCallback()
 
     transport.refresh();
     analysis.updateDynamic();
+    if (patternPanel.isShowing())
+        patternPanel.tick();
 
     // Structural changes (a load finishing, stems arriving, background work starting) do a full
     // refresh; ordinary playback ticks do not.
@@ -602,10 +607,23 @@ void FlayrChopEditor::deleteSelection()
     refreshAll();
 }
 
+juce::File FlayrChopEditor::patternsFolder()
+{
+    // Permanent, like the slices: a DAW keeps referencing a dropped file where it was dropped from.
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("ChimChops").getChildFile ("Patterns");
+}
+
 juce::File FlayrChopEditor::slicesFolder()
 {
     // A permanent folder: DAWs reference dropped files where they are, so never use a temp folder.
     return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("ChimChops").getChildFile ("Slices");
+}
+
+void FlayrChopEditor::dragPattern()
+{
+    const auto file = proc.exportPatternMidi (patternsFolder());
+    if (file.existsAsFile())
+        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
 }
 
 void FlayrChopEditor::exportDrag (const juce::MouseEvent&)

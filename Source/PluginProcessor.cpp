@@ -239,6 +239,220 @@ Globals FlayrChopProcessor::readGlobals() const
     return g;
 }
 
+//==============================================================================
+// Patterns
+
+void FlayrChopProcessor::setPattern (int index)
+{
+    patternIndex.store (juce::jlimit (0, (int) chop::builtInPatterns().size() - 1, index));
+}
+
+void FlayrChopProcessor::setPatternRunning (bool shouldRun)
+{
+    if (shouldRun)
+        refreshPatternSources();
+    patternRunning.store (shouldRun);
+}
+
+void FlayrChopProcessor::setPatternRate (int index)
+{
+    patternRate.store (juce::jlimit (0, (int) chop::patternRates().size() - 1, index));
+}
+
+void FlayrChopProcessor::setPatternGate (float fraction)
+{
+    patternGate.store (juce::jlimit (0.1f, 1.0f, fraction));
+}
+
+void FlayrChopProcessor::refreshPatternSources()
+{
+    std::vector<int> v;
+    for (int i = 0; i < kNumPads; ++i)
+        if (selection.test ((size_t) i) && pads[(size_t) i].hasCue())
+            v.push_back (i);
+    if (v.size() < 2)
+    {
+        v.clear();
+        for (int i = bank * kPadsPerBank; i < (bank + 1) * kPadsPerBank; ++i)
+            if (pads[(size_t) i].hasCue())
+                v.push_back (i);
+    }
+    for (size_t i = 0; i < v.size(); ++i)
+        patternSrc[i].store (v[i], std::memory_order_relaxed);
+    patternSrcCount.store ((int) v.size(), std::memory_order_release);
+}
+
+std::vector<int> FlayrChopProcessor::getPatternSources() const
+{
+    std::vector<int> v;
+    const int count = juce::jlimit (0, kNumPads, patternSrcCount.load (std::memory_order_acquire));
+    for (int i = 0; i < count; ++i)
+        v.push_back (patternSrc[(size_t) i].load (std::memory_order_relaxed));
+    return v;
+}
+
+void FlayrChopProcessor::generatePattern (juce::MidiBuffer& midi, int n, double hostBpmNow, double ppq, bool sync, const Context& c)
+{
+    constexpr int channel = 16; // its own channel: pattern notes never collide with played ones
+    const bool run = patternRunning.load() && ! c.g.keysMode;
+    if (! run)
+    {
+        if (patternWasRunning)
+        {
+            midi.addEvent (juce::MidiMessage::allNotesOff (channel), 0);
+            for (auto& o : patternOffs)
+                o = PatternOff {};
+            patternWasRunning = false;
+            patternStep.store (-1);
+        }
+        return;
+    }
+
+    const auto& patterns = chop::builtInPatterns();
+    const auto& pat = patterns[(size_t) juce::jlimit (0, (int) patterns.size() - 1, patternIndex.load())];
+    const int spb = chop::patternRates()[(size_t) juce::jlimit (0, (int) chop::patternRates().size() - 1, patternRate.load())].stepsPerBeat;
+    const float gate = patternGate.load();
+    const double sr = hostRate.load() > 0.0 ? hostRate.load() : (getSampleRate() > 0.0 ? getSampleRate() : 48000.0);
+    double bpmNow = hostBpmNow > 0.0 ? hostBpmNow : getTargetBpm();
+    if (! (bpmNow > 0.0) || ! std::isfinite (bpmNow))
+        bpmNow = 120.0;
+    const double beatsPerSample = bpmNow / 60.0 / sr;
+
+    if (! patternWasRunning)
+    {
+        patternFreeBeat = 0.0; // a freshly started pattern begins on its first step
+        patternWasRunning = true;
+    }
+    const double b0 = sync ? ppq : patternFreeBeat;
+    const double b1 = b0 + n * beatsPerSample;
+
+    // Note-offs that came due in this block (or move one block closer).
+    for (auto& o : patternOffs)
+        if (o.note >= 0)
+        {
+            if (o.left < n)
+            {
+                midi.addEvent (juce::MidiMessage::noteOff (channel, o.note), (int) juce::jmax<int64_t> (0, o.left));
+                o = PatternOff {};
+            }
+            else
+                o.left -= n;
+        }
+
+    const int count = juce::jlimit (0, kNumPads, patternSrcCount.load (std::memory_order_acquire));
+    if (c.pads != nullptr && count > 0)
+    {
+        int64_t s = (int64_t) std::ceil (b0 * spb - 1e-9);
+        for (; (double) s / spb < b1 - 1e-12; ++s)
+        {
+            const int at = juce::jlimit (0, n - 1, (int) (((double) s / spb - b0) / beatsPerSample));
+            const int stepInLoop = (int) (((s % pat.steps) + pat.steps) % pat.steps);
+            const int64_t absolute = juce::jmax<int64_t> (0, s);
+            patternStep.store (stepInLoop);
+            for (int i = 0; i < pat.count; ++i)
+            {
+                const auto& e = pat.events[(size_t) i];
+                if (e.step != stepInLoop)
+                    continue;
+                const int slot = chop::eventSlot (pat, e, absolute, count);
+                const int pad = slot >= 0 ? patternSrc[(size_t) slot].load (std::memory_order_relaxed) : -1;
+                if (! juce::isPositiveAndBelow (pad, kNumPads) || ! c.pads->pads[(size_t) pad].hasCue())
+                    continue; // never let an emptied pad turn into a "drop a cue here" hit
+                const int note = c.pads->note[(size_t) pad];
+                if (! juce::isPositiveAndBelow (note, 128))
+                    continue;
+
+                for (auto& o : patternOffs)
+                    if (o.note == note)
+                        o = PatternOff {}; // a re-trigger replaces the old note's pending release
+                midi.addEvent (juce::MidiMessage::noteOn (channel, note, (juce::uint8) juce::jlimit (1, 127, (int) e.velocity)), at);
+
+                const int64_t len = juce::jmax<int64_t> (1, (int64_t) std::llround (e.length * gate / spb / beatsPerSample));
+                const int64_t off = (int64_t) at + len;
+                if (off < n)
+                    midi.addEvent (juce::MidiMessage::noteOff (channel, note), (int) off);
+                else
+                    for (auto& o : patternOffs)
+                        if (o.note < 0)
+                        {
+                            o = { note, off - n };
+                            break;
+                        }
+            }
+        }
+    }
+    if (! sync)
+        patternFreeBeat = b1;
+}
+
+juce::File FlayrChopProcessor::exportPatternMidi (const juce::File& folder) const
+{
+    const auto src = getPatternSources();
+    if (src.empty())
+        return {};
+    const auto& patterns = chop::builtInPatterns();
+    const auto& pat = patterns[(size_t) juce::jlimit (0, (int) patterns.size() - 1, patternIndex.load())];
+    const int spb = chop::patternRates()[(size_t) juce::jlimit (0, (int) chop::patternRates().size() - 1, patternRate.load())].stepsPerBeat;
+    const float gate = patternGate.load();
+    const int n = (int) src.size();
+
+    constexpr int ppqn = 960;
+    const int stepTicks = ppqn / spb;
+    const int loops = chop::seamlessLoops (pat, n);
+    const int totalSteps = pat.steps * loops;
+    double bpm = hostBpm.load();
+    if (! (bpm > 0.0) || ! std::isfinite (bpm))
+        bpm = getTargetBpm();
+    if (! (bpm > 0.0) || ! std::isfinite (bpm))
+        bpm = 120.0;
+
+    juce::MidiMessageSequence seq;
+    seq.addEvent (juce::MidiMessage::textMetaEvent (3, "ChimiChop " + juce::String (pat.name)));
+    seq.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::llround (60000000.0 / bpm)));
+    seq.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4));
+    for (int s = 0; s < totalSteps; ++s)
+        for (int i = 0; i < pat.count; ++i)
+        {
+            const auto& e = pat.events[(size_t) i];
+            if (e.step != s % pat.steps)
+                continue;
+            const int slot = chop::eventSlot (pat, e, s, n);
+            const int note = slot >= 0 ? getPadNote (src[(size_t) slot]) : -1;
+            if (! juce::isPositiveAndBelow (note, 128))
+                continue;
+            const int on = s * stepTicks;
+            const int len = juce::jmax (1, (int) std::lround (e.length * gate * stepTicks));
+            auto noteOn = juce::MidiMessage::noteOn (1, note, (juce::uint8) juce::jlimit (1, 127, (int) e.velocity));
+            noteOn.setTimeStamp (on);
+            auto noteOff = juce::MidiMessage::noteOff (1, note);
+            noteOff.setTimeStamp (on + len);
+            seq.addEvent (noteOn);
+            seq.addEvent (noteOff);
+        }
+    auto end = juce::MidiMessage::endOfTrack();
+    end.setTimeStamp (totalSteps * stepTicks);
+    seq.addEvent (end);
+    seq.sort();
+    seq.updateMatchedPairs();
+
+    juce::MidiFile file;
+    file.setTicksPerQuarterNote (ppqn);
+    file.addTrack (seq);
+
+    folder.createDirectory();
+    const auto target = folder.getChildFile (juce::File::createLegalFileName (
+        "ChimiChop " + juce::String (pat.name) + " (" + juce::String (n) + (n == 1 ? " pad" : " pads") + ", "
+        + juce::String (chop::patternRates()[(size_t) juce::jlimit (0, (int) chop::patternRates().size() - 1, patternRate.load())].name).replaceCharacter ('/', '-') + ").mid"));
+    target.deleteFile();
+    if (auto stream = target.createOutputStream())
+        if (file.writeTo (*stream))
+        {
+            stream->flush();
+            return target;
+        }
+    return {};
+}
+
 double FlayrChopProcessor::quantizeGridBeats() const
 {
     const float qRaw = rawQuantize->load(); // (int) of a NaN a host set would be undefined
@@ -349,6 +563,10 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             from += chunk;
         }
     };
+
+    // The running pattern adds its own notes to the host's MIDI, so everything downstream (pad
+    // lookup, quantize, voices) treats them like played notes.
+    generatePattern (midi, n, bpm, ppq, playing && hasPpq && bpm > 0.0, c);
 
     // Events in time order: pending quantized hits and incoming MIDI.
     int cursor = 0;
@@ -2321,6 +2539,9 @@ juce::ValueTree FlayrChopProcessor::buildUiState() const
     ui.setProperty ("selected", selectedPad, nullptr);
     ui.setProperty ("bank", bank, nullptr);
     ui.setProperty ("chopMode", chopModeUI, nullptr);
+    ui.setProperty ("pattern", patternIndex.load(), nullptr);
+    ui.setProperty ("patternRate", patternRate.load(), nullptr);
+    ui.setProperty ("patternGate", (double) patternGate.load(), nullptr);
     ui.setProperty ("chopCount", chopCountUI, nullptr);
     ui.setProperty ("snap", snapUI, nullptr);
     ui.setProperty ("followMidi", followMidiUI, nullptr);
@@ -2559,6 +2780,12 @@ void FlayrChopProcessor::applyState (const juce::XmlElement& xml)
     chopCountUI = juce::jlimit (4, 64, (int) ui.getProperty ("chopCount", 16));
     snapUI = ui.getProperty ("snap", true);
     followMidiUI = ui.getProperty ("followMidi", true); // projects from before the option follow too
+    setPattern ((int) ui.getProperty ("pattern", 0));
+    setPatternRate ((int) ui.getProperty ("patternRate", 1));
+    {
+        const double g = (double) ui.getProperty ("patternGate", 0.8);
+        setPatternGate (std::isfinite (g) ? (float) g : 0.8f);
+    }
 
     // Projects saved before the appearance controls existed keep the stock palette.
     ui::ThemeSettings appearance;

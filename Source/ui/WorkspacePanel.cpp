@@ -14,11 +14,12 @@ int dockWidth (int width) { return juce::jlimit (342, 760, width * 44 / 100); }
 } // namespace
 
 WorkspacePanel::WorkspacePanel (FlayrChopProcessor& p, PadBanks& padBanks, PadInspector& padPanel,
-                                GlobalPanel& globalPanel, StemMixer& stemMixer)
-    : proc (p), banks (padBanks), pad (padPanel), global (globalPanel), stems (stemMixer), dock (p, true)
+                                PatternPanel& patternPanel, GlobalPanel& globalPanel, StemMixer& stemMixer)
+    : proc (p), banks (padBanks), pad (padPanel), patterns (patternPanel), global (globalPanel), stems (stemMixer),
+      dock (p, true)
 {
-    const char* names[] = { "PAD", "GLOBAL", "STEMS" };
-    for (int i = 0; i < 3; ++i)
+    const char* names[] = { "PAD", "PATTERN", "GLOBAL", "STEMS" };
+    for (int i = 0; i < 4; ++i)
     {
         auto& b = tabs[(size_t) i];
         addAndMakeVisible (b);
@@ -31,7 +32,7 @@ WorkspacePanel::WorkspacePanel (FlayrChopProcessor& p, PadBanks& padBanks, PadIn
         };
     }
 
-    for (auto* section : std::initializer_list<juce::Component*> { &banks, &pad, &global, &stems, &dock })
+    for (auto* section : std::initializer_list<juce::Component*> { &banks, &pad, &patterns, &global, &stems, &dock })
         addChildComponent (*section);
     setTab (Tab::Pad);
 }
@@ -50,6 +51,7 @@ void WorkspacePanel::applyVisibility()
 {
     banks.setVisible (tab == Tab::Pad);
     pad.setVisible (tab == Tab::Pad);
+    patterns.setVisible (tab == Tab::Pattern);
     dock.setVisible (tab == Tab::Global);
     global.setVisible (tab == Tab::Global);
     stems.setVisible (tab == Tab::Stems);
@@ -58,7 +60,7 @@ void WorkspacePanel::applyVisibility()
 void WorkspacePanel::refresh()
 {
     const int n = proc.numStems();
-    tabs[2].setButtonText (n > 0 ? "STEMS " + juce::String (n) : juce::String ("STEMS"));
+    tabs[3].setButtonText (n > 0 ? "STEMS " + juce::String (n) : juce::String ("STEMS"));
     dock.refresh();
     resized();
 }
@@ -72,6 +74,8 @@ int WorkspacePanel::minimumHeightForWidth (int width) const
         return header + juce::jmax (PadInspector::minimumHeightForWidth (side),
                                     banks.minimumHeightForWidth (width - side - sectionSpacing));
     }
+    if (tab == Tab::Pattern)
+        return header + PatternPanel::minimumHeight();
     if (tab == Tab::Global)
         return header + juce::jmax (globalMinHeight, dock.preferredHeight (dockWidth (width)));
     return header + stems.preferredHeight (width);
@@ -85,7 +89,7 @@ void WorkspacePanel::resized()
     contentArea = r;
 
     auto bar = tabArea;
-    const int tabW = juce::jlimit (62, 96, bar.getWidth() / 5);
+    const int tabW = juce::jlimit (62, 104, bar.getWidth() / 6);
     for (auto& b : tabs)
         b.setBounds (bar.removeFromLeft (tabW).reduced (0, 1));
 
@@ -95,6 +99,8 @@ void WorkspacePanel::resized()
         r.removeFromRight (sectionSpacing);
         banks.setBounds (r);
     }
+    else if (tab == Tab::Pattern)
+        patterns.setBounds (r);
     else if (tab == Tab::Global)
     {
         const auto side = r.removeFromRight (dockWidth (r.getWidth()));

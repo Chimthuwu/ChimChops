@@ -15,6 +15,8 @@ multi-selection and the appearance popover.
 | `after-banks-floating-window.png` | 680 × 591 | The detached Bank B window itself |
 | `after-pad.png` | 1240 × 860 | PAD workspace with a multi-selection |
 | `after-pad-min.png` / `after-pad-max.png` | 1040 × 865 / 1600 × 1000 | PAD at the minimum and an expanded window |
+| `after-pattern.png` | 1240 × 860 | PATTERN workspace: sixteen built-in rhythms, rate, gate, start/stop and the Drag MIDI chip |
+| `after-pattern-min.png` / `after-pattern-max.png` | 1040 × 865 / 1600 × 1000 | PATTERN at the minimum and an expanded window |
 | `after-global.png` | 1240 × 860 | GLOBAL workspace: two rows of knobs (volume, filter, velocity / pitch, attack, release), toggle group with STRETCH/REPITCH, Quantize, Auto-Chop section, and the four-stem compact mixer in a 2×2 arrangement filling the column |
 | `after-global-min.png` / `after-global-max.png` | 1040 × 865 / 1600 × 1000 | GLOBAL at the minimum and an expanded window (controls and mixer scale with the height) |
 | `after-stems-tab.png` | 1240 × 860 | STEMS workspace: the dedicated four-across channel rack |

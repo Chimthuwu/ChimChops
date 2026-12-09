@@ -4,6 +4,7 @@
 
 #include <bitset>
 
+#include "Pattern.h"
 #include "Renderer.h"
 #include "SampleLoader.h"
 #include "ui/Theme.h"
@@ -204,6 +205,22 @@ public:
     std::atomic<double> hostBpm { 0.0 };
     std::atomic<bool> hostPlaying { false };
     std::atomic<double> tailEstimate { 0.0 };
+    // Rhythmic patterns that play the selected pads. Set from the message thread; the audio thread
+    // generates the notes. Source pads: two or more selected pads, else every pad in the bank.
+    void setPattern (int index);
+    int getPattern() const { return patternIndex.load(); }
+    void setPatternRunning (bool);
+    bool isPatternRunning() const { return patternRunning.load(); }
+    void setPatternRate (int index);
+    int getPatternRate() const { return patternRate.load(); }
+    void setPatternGate (float fraction); // 0.1 .. 1.0 of each step
+    float getPatternGate() const { return patternGate.load(); }
+    void refreshPatternSources();
+    std::vector<int> getPatternSources() const;
+    int getPatternStep() const { return patternStep.load(); } // -1 when stopped
+    // Writes the current pattern, as played on the source pads, to a .mid file (empty File if none).
+    juce::File exportPatternMidi (const juce::File& folder) const;
+
     std::atomic<int> learnPad { -1 };
     std::atomic<int> learnedNote { -1 };
 
@@ -324,6 +341,17 @@ private:
         int pad = -1;
     };
     std::array<Pending, 64> pending {};
+
+    // Pattern playback (audio thread state, plus the settings the UI writes).
+    void generatePattern (juce::MidiBuffer&, int numSamples, double hostBpm, double ppq, bool sync, const chop::Context&);
+    struct PatternOff { int note = -1; int64_t left = 0; };
+    std::atomic<int> patternIndex { 0 }, patternRate { 1 }, patternStep { -1 }, patternSrcCount { 0 };
+    std::atomic<bool> patternRunning { false };
+    std::atomic<float> patternGate { 0.8f };
+    std::array<std::atomic<int>, chop::kNumPads> patternSrc {};
+    std::array<PatternOff, 64> patternOffs {};
+    double patternFreeBeat = 0.0;
+    bool patternWasRunning = false;
     std::array<bool, 128> held {};
 
     std::atomic<float>* rawVolume = nullptr;

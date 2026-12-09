@@ -202,8 +202,12 @@ int main (int argc, char** argv)
             e->setWorkspaceTab (0);
             writeShot ("-pad");
             e->setWorkspaceTab (1);
-            writeShot ("-global");
+            proc.setPatternRunning (false);
+            proc.setPattern (2);
+            writeShot ("-pattern");
             e->setWorkspaceTab (2);
+            writeShot ("-global");
+            e->setWorkspaceTab (3);
             writeShot ("-stems-tab");
             e->setWorkspaceTab (0);
         }
@@ -241,8 +245,10 @@ int main (int argc, char** argv)
                 ed->setSize (w, h);
                 e->refreshAll();
                 e->setWorkspaceTab (1);
-                writeShot (juce::String ("-global-") + tag);
+                writeShot (juce::String ("-pattern-") + tag);
                 e->setWorkspaceTab (2);
+                writeShot (juce::String ("-global-") + tag);
+                e->setWorkspaceTab (3);
                 writeShot (juce::String ("-stems-") + tag + "-tab");
                 e->setWorkspaceTab (0);
                 writeShot (juce::String ("-pad-") + tag);
