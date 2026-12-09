@@ -21,7 +21,7 @@ void PadInspector::FxToggle::paintButton (juce::Graphics& g, bool over, bool dow
     const auto& theme = proc.theme;
     const bool on = getToggleState();
     const auto bounds = getLocalBounds().toFloat();
-    drawBeveledButton (g, bounds, on || hasEffects, over, down, isEnabled(), theme.accent(), theme.panel().brighter (0.07f));
+    drawBeveledButton (g, bounds, on, over, down, isEnabled(), theme.accent(), theme.panel().brighter (0.07f));
 
     const float h = bounds.getHeight();
     const auto c = bounds.getCentre();
@@ -579,6 +579,9 @@ void PadInspector::layoutKnobs (juce::Rectangle<int> area)
 void PadInspector::placeFxButton (juce::Rectangle<int> cell)
 {
     fxCaption.setBounds (cell.removeFromTop (13));
+    // A little air under the caption, so the button does not sit right against it.
+    constexpr int gapBelowCaption = 6;
+    cell.removeFromTop (gapBelowCaption);
     const int side = juce::jmax (24, juce::jmin (cell.getWidth() - 4, cell.getHeight() - 15 - 2));
     fxBtn.setBounds (cell.withSizeKeepingCentre (side, side).withY (cell.getY() + 1));
 }
