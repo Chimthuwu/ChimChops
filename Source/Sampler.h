@@ -164,9 +164,14 @@ struct PadRenders
 
 struct PadTable
 {
+    PadTable() { noteToPad.fill (-1); }
+
     uint64_t gen = 0;
     std::array<Pad, kNumPads> pads {};
     std::array<double, kNumPads> endSec {}; // resolved end of each pad's slice
+    std::array<int, kNumPads> note {};      // the MIDI note each pad listens to
+    std::array<int8_t, 128> noteToPad {};   // and the reverse, -1 when unused
+    bool hasNoteMap = false;                // false for tables built by hand (tests): C1 + pad
 };
 
 // Resolves each pad's end: its own end, else the next cue in time, else the end of the file.
@@ -295,7 +300,9 @@ public:
         }
         else
         {
-            pad = note - kFirstPadNote;
+            pad = note >= 0 && note < 128 ? (int) c.pads->noteToPad[(size_t) note] : -1;
+            if (! c.pads->hasNoteMap && note >= kFirstPadNote && note < kFirstPadNote + kNumPads)
+                pad = note - kFirstPadNote;
         }
         if (pad < 0 || pad >= kNumPads)
             return;

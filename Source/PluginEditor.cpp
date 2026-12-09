@@ -37,6 +37,7 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     addAndMakeVisible (transport);
     transport.onLoad = [this] { choosFile(); };
     transport.onExport = [this] { showExportMenu(); };
+    transport.onKit = [this] { showKitMenu(); };
     transport.onPlayToggle = [this] { togglePlay(); };
     transport.onCancel = [this] { proc.cancelWork(); };
 
@@ -491,6 +492,24 @@ bool FlayrChopEditor::keyPressed (const juce::KeyPress& k)
         deleteSelection();
         return true;
     }
+    // Undo/redo: one step per gesture (a slider drag or a cue move is one step, not dozens).
+    if (k.getModifiers().isCommandDown())
+    {
+        const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
+        if (c == 'z')
+        {
+            if (k.getModifiers().isShiftDown()) proc.redo();
+            else proc.undo();
+            refreshAll();
+            return true;
+        }
+        if (c == 'y')
+        {
+            proc.redo();
+            refreshAll();
+            return true;
+        }
+    }
     // Ctrl/Cmd+A: the SELECT ALL button's shortcut, so the inspector's multi-edit (pad mode, choke,
     // reverse and so on) can be applied to a whole bank without clicking each pad.
     if (k.getModifiers().isCommandDown()
@@ -532,7 +551,7 @@ bool FlayrChopEditor::keyStateChanged (bool)
             proc.select (pad, false);
             refreshAll();
         }
-        proc.triggerFromUI (keysMode ? kKeysRootNote + i - 7 : kFirstPadNote + pad, down);
+        proc.triggerFromUI (keysMode ? kKeysRootNote + i - 7 : proc.getPadNote (pad), down);
     }
     return used;
 }
@@ -582,6 +601,57 @@ void FlayrChopEditor::choosFile()
                                   proc.loadFile (f);
                               }
                           });
+}
+
+void FlayrChopEditor::showKitMenu()
+{
+    juce::PopupMenu m;
+    m.addItem (1, "Save kit...", proc.hasSample());
+    m.addItem (2, "Load kit...");
+    m.addSeparator();
+    m.addItem (3, "Reset MIDI notes to C1 upwards");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&transport), [this] (int r) {
+        if (r == 0)
+            return;
+        if (r == 3)
+        {
+            proc.resetPadNotes();
+            refreshAll();
+            return;
+        }
+        if (r == 1)
+        {
+            const auto suggested = juce::File::getSpecialLocation (juce::File::userMusicDirectory)
+                                       .getChildFile (juce::File::createLegalFileName (proc.getFileName()) + ".flayrkit");
+            chooser = std::make_unique<juce::FileChooser> ("Save a kit", suggested, "*.flayrkit");
+            chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::warnAboutOverwriting,
+                                  [this] (const juce::FileChooser& fc) {
+                                      auto f = fc.getResult();
+                                      if (f == juce::File())
+                                          return;
+                                      if (! f.hasFileExtension ("flayrkit"))
+                                          f = f.withFileExtension ("flayrkit");
+                                      juce::String error;
+                                      if (! proc.saveKit (f, error))
+                                          proc.setStatus (error);
+                                      refreshAll();
+                                  });
+            return;
+        }
+        chooser = std::make_unique<juce::FileChooser> ("Load a kit",
+                                                       juce::File::getSpecialLocation (juce::File::userMusicDirectory), "*.flayrkit");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc) {
+                                  const auto f = fc.getResult();
+                                  if (f == juce::File())
+                                      return;
+                                  juce::String error;
+                                  if (! proc.loadKit (f, error))
+                                      proc.setStatus (error);
+                                  refreshAll();
+                              });
+    });
 }
 
 void FlayrChopEditor::showExportMenu()

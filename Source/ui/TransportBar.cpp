@@ -12,6 +12,9 @@ TransportBar::TransportBar (FlayrChopProcessor& p) : proc (p)
     addAndMakeVisible (exportBtn);
     exportBtn.onClick = [this] { if (onExport) onExport(); };
     exportBtn.setTooltip ("Export the track, its stems or a bank of slices");
+    addAndMakeVisible (kitBtn);
+    kitBtn.onClick = [this] { if (onKit) onKit(); };
+    kitBtn.setTooltip ("Kits: save or load a pad layout, reset the MIDI note map");
 
     addAndMakeVisible (playBtn);
     playBtn.getProperties().set ("primary", true);
@@ -105,6 +108,8 @@ void TransportBar::resized()
     gear.setBounds (right.removeFromRight (26).withSizeKeepingCentre (26, 26));
     right.removeFromRight (4);
     exportBtn.setBounds (right.removeFromRight (76).reduced (0, 4));
+    right.removeFromRight (6);
+    kitBtn.setBounds (right.removeFromRight (48).reduced (0, 4));
     right.removeFromRight (6);
     loadBtn.setBounds (right.removeFromRight (64).reduced (0, 4));
 

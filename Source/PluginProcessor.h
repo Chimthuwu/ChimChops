@@ -113,12 +113,39 @@ public:
     int numStems() const { return stemNames.size(); }
 
     chop::Pad getPad (int i) const { return pads[(size_t) i]; }
-    void setPad (int i, const chop::Pad&);
+    void setPad (int i, const chop::Pad&, const juce::String& editName = "Change pad");
     // Applies one edit to every pad in the list and publishes a single snapshot: a multi-pad
     // gesture must not allocate and notify once per pad.
-    void updatePads (const std::vector<int>& which, const std::function<void (chop::Pad&)>& edit);
+    void updatePads (const std::vector<int>& which, const std::function<void (chop::Pad&)>& edit,
+                     const juce::String& editName = "Change pads");
     // Generation of the published pad table: one batch edit is one publication.
     uint64_t padPublicationGen() const { const auto* t = padTable.get(); return t != nullptr ? t->gen : 0; }
+
+    // Session undo history (pad layout and processing, tempo/key, MIDI note map). A gesture that
+    // repeats the same edit within a second is coalesced into one step, so a slider drag is one undo.
+    void beginEdit (const juce::String& name);
+    bool undo();
+    bool redo();
+    bool canUndo() const { return ! undoStack.empty(); }
+    bool canRedo() const { return ! redoStack.empty(); }
+    juce::String undoName() const { return undoStack.empty() ? juce::String() : undoStack.back().name; }
+    juce::String redoName() const { return redoStack.empty() ? juce::String() : redoStack.back().name; }
+    void clearHistory();
+
+    // MIDI note each pad listens to (default C1 + pad). Notes stay unique: assigning one that another
+    // pad uses swaps the two.
+    int getPadNote (int pad) const;
+    void setPadNote (int pad, int note);
+    void resetPadNotes();
+    void startMidiLearn (int pad); // the next incoming note-on is assigned to this pad
+    void cancelMidiLearn();
+    bool isMidiLearning() const { return learnPad.load (std::memory_order_relaxed) >= 0; }
+    int getMidiLearnPad() const { return learnPad.load (std::memory_order_relaxed); }
+
+    // Kits: a playable pad layout (cues, processing, note map, tempo/key and source path) saved
+    // separately from a DAW project. Referenced, not embedded: the source audio stays where it is.
+    bool saveKit (const juce::File&, juce::String& error);
+    bool loadKit (const juce::File&, juce::String& error);
     void setCue (int pad, double seconds); // snaps to the nearest transient when snap is on
     double padEnd (int pad) const;          // resolved end in seconds
     int padAtTime (double seconds) const;   // which pad's slice contains this time (-1 none)
@@ -166,6 +193,8 @@ public:
     std::atomic<double> hostBpm { 0.0 };
     std::atomic<bool> hostPlaying { false };
     std::atomic<double> tailEstimate { 0.0 };
+    std::atomic<int> learnPad { -1 };
+    std::atomic<int> learnedNote { -1 };
 
     // Mono output is rendered here and mixed down; sized in prepareToPlay, never on the audio thread.
     std::vector<float> monoScratch;
@@ -178,6 +207,24 @@ private:
     chop::Globals readGlobals() const;
     void runJob (std::function<void()> job);
     bool runExportJob (std::function<bool()> body, const juce::File& folder);
+
+    struct HistoryEntry
+    {
+        std::array<chop::Pad, chop::kNumPads> pads {};
+        std::array<int, chop::kNumPads> notes {};
+        double bpm = 120.0, firstBeat = 0.0;
+        int key = 0;
+        bool minor = false, bpmFromUser = false, keyFromUser = false;
+        juce::String name;
+    };
+    std::array<int, chop::kNumPads> padNote {};
+    std::vector<HistoryEntry> undoStack, redoStack;
+    juce::String lastEditName;
+    double lastEditTime = 0.0;
+    bool restoringHistory = false;
+    HistoryEntry captureHistory (const juce::String& name) const;
+    void applyHistory (const HistoryEntry&);
+    void applyPadState (const juce::ValueTree& sample);
     void applyLoaded (std::shared_ptr<chop::LoadedSample>, bool keepPads);
     void applyRefined (const std::shared_ptr<chop::LoadedSample>&, const chop::analysis::Result&);
     void handleMidi (const juce::MidiMessage&, int sampleOffset, double ppqAtBlock, double bpm, bool playing, int blockSize);

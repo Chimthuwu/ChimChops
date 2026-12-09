@@ -39,7 +39,15 @@ stems you want.
   so it is ready the moment the drag starts.
 - **MIDI in.** Channel-aware note handling (the same note on two channels releases independently),
   sustain pedal (CC64), and per-channel all-notes-off. Mono and stereo output tracks both work.
-  Expression, pitch bend and MIDI learn are not implemented yet.
+  Every pad's note can be remapped: click the note in the pad inspector, then play the note you
+  want (**KIT ▸ Reset MIDI notes** puts the C1-upwards map back). Expression and pitch bend are
+  not implemented yet.
+- **Undo and redo.** Every edit is reversible, one step per gesture: a cue drag, a multi-pad knob
+  move, an auto-chop or a whole kit load is a single **Cmd/Ctrl+Z** (**Shift+Cmd/Ctrl+Z** redoes).
+- **Kits.** **KIT ▸ Save kit** writes the pad layout (cues, levels, pitch, envelopes, stem masks,
+  choke groups, playback modes, note map and tempo/key) to a `.flayrkit` file, so the same layout
+  can be opened in another project. Kits reference the source audio rather than embedding it, and
+  refuse to load when that file has gone, instead of opening an empty layout.
 - DJ-style filter, velocity sensitivity, mono or polyphonic playback.
 
 ## Install
@@ -91,7 +99,8 @@ project doesn't separate again.
    changes them all. Drag a pad onto another to move it, Option-drag to copy. **SELECT ALL**,
    **DELETE** (or backspace) and **CLEAR ALL** work on cues; favorites survive auto-chop.
    With **FOLLOW MIDI** on (the default), a pad you play from your controller or DAW becomes the
-   selected pad, so its settings show; switch it off to keep them on the pad you clicked.
+   selected pad, so its settings show; switch it off to keep them on the pad you clicked. To play a
+   pad from a different note, click the note (top right of the inspector) and hit the key you want.
 5. Set the **KEY** and **TEMPO** you want. If a detection is off (marked **?** when unsure),
    click the BPM or key for alternatives, use **/2**, **x2** or **TAP**, or type the tempo in.
 6. **Drag pads out** of the plug-in into your DAW (several at once when selected). Slices are

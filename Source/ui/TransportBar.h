@@ -33,13 +33,13 @@ public:
     void updatePosition (double seconds, double length);
     void setCompact (bool shouldBeCompact);
 
-    std::function<void()> onLoad, onExport, onPlayToggle, onCancel, onAppearance;
+    std::function<void()> onLoad, onExport, onKit, onPlayToggle, onCancel, onAppearance;
     juce::Rectangle<int> gearBounds() const { return gear.getBounds(); }
 
 private:
     FlayrChopProcessor& proc;
     GearButton gear { proc };
-    juce::TextButton loadBtn { "LOAD" }, exportBtn { "EXPORT" }, playBtn { "PLAY" }, cancelBtn { "CANCEL" };
+    juce::TextButton loadBtn { "LOAD" }, exportBtn { "EXPORT" }, kitBtn { "KIT" }, playBtn { "PLAY" }, cancelBtn { "CANCEL" };
     juce::Label fileLabel, statusLabel, timeLabel;
     double progressValue = -1.0;
     juce::ProgressBar progressBar { progressValue };

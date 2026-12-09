@@ -42,7 +42,7 @@ private:
 
     void setupKnob (Knob&, const juce::String& name);
     void layoutKnobs (juce::Rectangle<int>);
-    void editPad (const std::function<void (chop::Pad&)>&);
+    void editPad (const std::function<void (chop::Pad&)>&, const juce::String& editName = "Pad settings");
     int primaryPad() const { return proc.selectedPad; }
     bool valueIsMixed (const std::function<float (const chop::Pad&)>&) const;
     void setMixed (Knob&, bool);
@@ -53,7 +53,7 @@ private:
     bool advancedOpen = true;
 
     juce::Label title, info, sectionCaption;
-    juce::TextButton clearBtn { "CLEAR" }, favoriteBtn { "FAVORITE" };
+    juce::TextButton clearBtn { "CLEAR" }, favoriteBtn { "FAVORITE" }, noteBtn { "MIDI" };
     juce::TextButton advancedBtn { "MODE & STEMS" };
 
     Knob padGain, padPan, padFilter, padAttack, padRelease, padKey, padStretch;

@@ -109,6 +109,10 @@ FlayrChopProcessor::FlayrChopProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "FlayrChop", createLayout())
 {
+    // Pads listen to C1 upwards until the user maps them elsewhere.
+    for (int i = 0; i < kNumPads; ++i)
+        padNote[(size_t) i] = kFirstPadNote + i;
+
     // One-time move of the old product folders (samples, stem cache, model, device settings).
     migrateLegacyProductFolders();
 
@@ -290,9 +294,10 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     {
         int lastPad = -1;
         for (const auto meta : midi)
-            if (meta.numBytes >= 3 && (meta.data[0] & 0xf0) == 0x90 && meta.data[2] > 0)
-                if (const int pad = meta.data[1] - kFirstPadNote; pad >= 0 && pad < kNumPads)
-                    lastPad = pad;
+            if (meta.numBytes >= 3 && (meta.data[0] & 0xf0) == 0x90 && meta.data[2] > 0 && c.pads != nullptr)
+                if (meta.data[1] < 128)
+                    if (const int pad = c.pads->noteToPad[(size_t) meta.data[1]]; pad >= 0)
+                        lastPad = pad;
         if (lastPad >= 0)
             midiHitPad.store (lastPad, std::memory_order_relaxed);
     }
@@ -385,8 +390,12 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
                 if (late > 0.03 * getSampleRate())
                     delay = (int64_t) std::llround ((prev + grid - now) / beatsPerSample);
             }
+            // MIDI learn: the next note-on maps to the pad that asked for it.
+            if (learnPad.load (std::memory_order_relaxed) >= 0)
+                learnedNote.store (note, std::memory_order_relaxed);
+
             // An empty pad drops a cue at the playhead instead of playing (pads mode only).
-            const int padHit = note - kFirstPadNote;
+            const int padHit = c.pads != nullptr && note >= 0 && note < 128 ? (int) c.pads->noteToPad[(size_t) note] : -1;
             if (! c.g.keysMode && c.pads != nullptr && padHit >= 0 && padHit < kNumPads && ! c.pads->pads[(size_t) padHit].hasCue())
             {
                 const float cueAt = sampler.isPreviewing() ? (float) sampler.previewSourceSec() : (float) idlePlayhead.load();
@@ -498,22 +507,30 @@ void FlayrChopProcessor::publishPads()
 {
     auto t = std::make_unique<PadTable>();
     t->pads = pads;
+    t->note = padNote;
+    t->hasNoteMap = true;
+    for (int i = 0; i < kNumPads; ++i)
+        if (juce::isPositiveAndBelow (padNote[(size_t) i], 128))
+            t->noteToPad[(size_t) padNote[(size_t) i]] = (int8_t) i;
     resolveEnds (*t, sample ? sample->lengthSec() : 0.0);
     padTable.publish (std::move (t));
     keysPadAudio = selectedPad;
     sendChangeMessage();
 }
 
-void FlayrChopProcessor::setPad (int i, const Pad& p)
+void FlayrChopProcessor::setPad (int i, const Pad& p, const juce::String& editName)
 {
     if (! juce::isPositiveAndBelow (i, kNumPads))
         return;
+    beginEdit (editName);
     pads[(size_t) i] = p;
     publishPads();
 }
 
-void FlayrChopProcessor::updatePads (const std::vector<int>& which, const std::function<void (Pad&)>& edit)
+void FlayrChopProcessor::updatePads (const std::vector<int>& which, const std::function<void (Pad&)>& edit,
+                                     const juce::String& editName)
 {
+    beginEdit (editName);
     const double length = sample ? sample->lengthSec() : 0.0;
     bool any = false;
     for (int i : which)
@@ -529,6 +546,139 @@ void FlayrChopProcessor::updatePads (const std::vector<int>& which, const std::f
         publishPads(); // one immutable snapshot and one notification for the whole gesture
 }
 
+//==============================================================================
+FlayrChopProcessor::HistoryEntry FlayrChopProcessor::captureHistory (const juce::String& name) const
+{
+    HistoryEntry e;
+    e.pads = pads;
+    e.notes = padNote;
+    e.bpm = sampleBpm;
+    e.firstBeat = sampleFirstBeat;
+    e.key = sampleKey;
+    e.minor = sampleMinor;
+    e.bpmFromUser = bpmFromUser;
+    e.keyFromUser = keyFromUser;
+    e.name = name;
+    return e;
+}
+
+void FlayrChopProcessor::beginEdit (const juce::String& name)
+{
+    if (restoringHistory)
+        return;
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    // A continuous gesture (a slider drag, a repeated nudge) is one undo step: the same edit within a
+    // second joins the step already at the top of the stack.
+    if (! undoStack.empty() && name == lastEditName && now - lastEditTime < 1000.0 && redoStack.empty())
+    {
+        lastEditTime = now;
+        return;
+    }
+    undoStack.push_back (captureHistory (name));
+    if (undoStack.size() > 64)
+        undoStack.erase (undoStack.begin());
+    redoStack.clear();
+    lastEditName = name;
+    lastEditTime = now;
+}
+
+void FlayrChopProcessor::applyHistory (const HistoryEntry& e)
+{
+    const juce::ScopedValueSetter<bool> guard (restoringHistory, true);
+    pads = e.pads;
+    padNote = e.notes;
+    sampleBpm = e.bpm;
+    sampleFirstBeat = e.firstBeat;
+    sampleKey = e.key;
+    sampleMinor = e.minor;
+    bpmFromUser = e.bpmFromUser;
+    keyFromUser = e.keyFromUser;
+    publishPads();
+    sendChangeMessage();
+}
+
+bool FlayrChopProcessor::undo()
+{
+    if (undoStack.empty())
+        return false;
+    auto e = undoStack.back();
+    undoStack.pop_back();
+    if (redoStack.size() < 64)
+        redoStack.push_back (captureHistory (e.name));
+    applyHistory (e);
+    lastEditName.clear(); // the next edit starts a new step
+    setStatus ("Undo " + e.name);
+    return true;
+}
+
+bool FlayrChopProcessor::redo()
+{
+    if (redoStack.empty())
+        return false;
+    auto e = redoStack.back();
+    redoStack.pop_back();
+    if (undoStack.size() < 64)
+        undoStack.push_back (captureHistory (e.name));
+    applyHistory (e);
+    lastEditName.clear();
+    setStatus ("Redo " + e.name);
+    return true;
+}
+
+void FlayrChopProcessor::clearHistory()
+{
+    undoStack.clear();
+    redoStack.clear();
+    lastEditName.clear();
+}
+
+//==============================================================================
+int FlayrChopProcessor::getPadNote (int pad) const
+{
+    return juce::isPositiveAndBelow (pad, kNumPads) ? padNote[(size_t) pad] : -1;
+}
+
+void FlayrChopProcessor::setPadNote (int pad, int note)
+{
+    if (! juce::isPositiveAndBelow (pad, kNumPads) || ! juce::isPositiveAndBelow (note, 128))
+        return;
+    if (padNote[(size_t) pad] == note)
+        return;
+    beginEdit ("Map MIDI note");
+    // Notes stay unique: the pad that had this one takes this pad's old note.
+    for (int i = 0; i < kNumPads; ++i)
+        if (i != pad && padNote[(size_t) i] == note)
+            padNote[(size_t) i] = padNote[(size_t) pad];
+    padNote[(size_t) pad] = note;
+    publishPads();
+    setStatus ("Pad " + padName (pad) + " plays " + juce::MidiMessage::getMidiNoteName (note, true, true, 3));
+}
+
+void FlayrChopProcessor::resetPadNotes()
+{
+    beginEdit ("Reset MIDI notes");
+    for (int i = 0; i < kNumPads; ++i)
+        padNote[(size_t) i] = kFirstPadNote + i;
+    publishPads();
+    setStatus ("MIDI notes reset to C1 upwards");
+}
+
+void FlayrChopProcessor::startMidiLearn (int pad)
+{
+    if (! juce::isPositiveAndBelow (pad, kNumPads))
+        return;
+    learnPad.store (pad, std::memory_order_relaxed);
+    learnedNote.store (-1, std::memory_order_relaxed);
+    setStatus ("LEARN: play the note for pad " + padName (pad));
+}
+
+void FlayrChopProcessor::cancelMidiLearn()
+{
+    if (learnPad.exchange (-1, std::memory_order_relaxed) >= 0)
+        setStatus ("MIDI learn cancelled");
+    learnedNote.store (-1, std::memory_order_relaxed);
+}
+
 void FlayrChopProcessor::setCue (int pad, double seconds)
 {
     if (! juce::isPositiveAndBelow (pad, kNumPads) || sample == nullptr)
@@ -540,7 +690,7 @@ void FlayrChopProcessor::setCue (int pad, double seconds)
     p.cue = seconds;
     if (p.end <= p.cue)
         p.end = -1.0;
-    setPad (pad, p);
+    setPad (pad, p, "Move slice");
 }
 
 double FlayrChopProcessor::padEnd (int pad) const
@@ -570,6 +720,7 @@ void FlayrChopProcessor::chop (analysis::ChopMode mode, int count, int firstPad,
 {
     if (sample == nullptr)
         return;
+    beginEdit ("Auto-chop");
     count = juce::jlimit (1, kNumPads - firstPad, count);
     auto a = sample->analysis;
     a.bpm = sampleBpm;
@@ -591,6 +742,7 @@ void FlayrChopProcessor::chop (analysis::ChopMode mode, int count, int firstPad,
 
 void FlayrChopProcessor::clearPads (int firstPad, int count)
 {
+    beginEdit ("Clear pads");
     for (int i = firstPad; i < juce::jmin (kNumPads, firstPad + count); ++i)
         pads[(size_t) i] = Pad {};
     publishPads();
@@ -600,6 +752,7 @@ void FlayrChopProcessor::setSampleBpm (double bpm, bool fromUser)
 {
     if (! std::isfinite (bpm)) // jlimit passes NaN through
         return;
+    beginEdit ("Set tempo");
     sampleBpm = juce::jlimit (20.0, 400.0, bpm);
     bpmFromUser = bpmFromUser || fromUser;
     sendChangeMessage();
@@ -607,6 +760,7 @@ void FlayrChopProcessor::setSampleBpm (double bpm, bool fromUser)
 
 void FlayrChopProcessor::setSampleKey (int key, bool minor, bool fromUser)
 {
+    beginEdit ("Set key");
     sampleKey = ((key % 12) + 12) % 12;
     sampleMinor = minor;
     keyFromUser = keyFromUser || fromUser;
@@ -850,6 +1004,58 @@ void FlayrChopProcessor::loadCandidates (const juce::File& original, std::vector
     });
 }
 
+// Applies a saved Sample subtree (project or kit) to the model: tempo, key, pads and note map.
+// Untrusted: every value is finite and in range before it reaches the audio thread.
+void FlayrChopProcessor::applyPadState (const juce::ValueTree& st)
+{
+    const auto& a = sample->analysis;
+    const double length = sample->lengthSec();
+    auto finiteOr = [] (double v, double fallback) { return std::isfinite (v) ? v : fallback; };
+    sampleBpm = juce::jlimit (20.0, 400.0, finiteOr (st.getProperty ("bpm", a.bpm), 120.0));
+    sampleFirstBeat = juce::jlimit (0.0, length, finiteOr (st.getProperty ("firstBeat", a.firstBeatSec), 0.0));
+    sampleKey = ((int) st.getProperty ("key", a.key) % 12 + 12) % 12;
+    sampleMinor = st.getProperty ("minor", a.minor);
+    bpmFromUser = st.getProperty ("bpmFromUser", false);
+    keyFromUser = st.getProperty ("keyFromUser", false);
+    padNote.fill (kFirstPadNote); // overwritten below; keeps a malformed kit from leaving note 0 twice
+    std::array<bool, 128> used {};
+    for (int i = 0; i < kNumPads; ++i)
+    {
+        const auto t = st.getChildWithProperty ("index", i);
+        Pad p;
+        int note = kFirstPadNote + i;
+        if (t.isValid())
+        {
+            p.cue = t.getProperty ("cue", -1.0);
+            p.end = t.getProperty ("end", -1.0);
+            p.gainDb = t.getProperty ("gain", 0.0f);
+            p.pan = t.getProperty ("pan", 0.0f);
+            // 1.0/1.1 had tape-style "tape" pitch; it becomes the (time-kept) key shift.
+            p.keyShift = t.getProperty ("keyShift", t.getProperty ("tape", 0.0f));
+            p.stretch = t.getProperty ("stretch", 0.0f);
+            p.filter = t.getProperty ("filter", 0.0f);
+            p.favorite = t.getProperty ("favorite", false);
+            p.attackMs = t.getProperty ("attack", 1.0f);
+            p.releaseMs = t.getProperty ("release", 40.0f);
+            p.mode = (PadMode) (int) t.getProperty ("mode", 0);
+            p.reverse = t.getProperty ("reverse", false);
+            p.choke = t.getProperty ("choke", 0);
+            p.stemMask = (uint32_t) (juce::int64) t.getProperty ("stems", (juce::int64) 0xffffffff);
+            note = (int) t.getProperty ("note", kFirstPadNote + i);
+        }
+        pads[(size_t) i] = sanitise (p, length);
+        // Duplicate or out-of-range notes fall back to the pad's default, and stay unique.
+        if (! juce::isPositiveAndBelow (note, 128) || used[(size_t) note])
+            note = kFirstPadNote + i;
+        if (used[(size_t) note]) // even the default is taken: leave this pad unmapped rather than shadow it
+            note = -1;
+        if (note >= 0)
+            used[(size_t) note] = true;
+        padNote[(size_t) i] = note;
+    }
+    publishPads();
+}
+
 void FlayrChopProcessor::applyLoaded (std::shared_ptr<LoadedSample> loaded, bool keepPads)
 {
     sample = loaded;
@@ -858,42 +1064,9 @@ void FlayrChopProcessor::applyLoaded (std::shared_ptr<LoadedSample> loaded, bool
     const auto& a = loaded->analysis;
     if (pendingPadState != nullptr)
     {
-        // Restoring a project: use its tempo, key and pads instead of the fresh analysis.
-        const auto& st = *pendingPadState;
-        // Project data is untrusted: keep every value finite and in range.
-        auto finiteOr = [] (double v, double fallback) { return std::isfinite (v) ? v : fallback; };
-        sampleBpm = juce::jlimit (20.0, 400.0, finiteOr (st.getProperty ("bpm", a.bpm), 120.0));
-        sampleFirstBeat = juce::jlimit (0.0, loaded->lengthSec(), finiteOr (st.getProperty ("firstBeat", a.firstBeatSec), 0.0));
-        sampleKey = ((int) st.getProperty ("key", a.key) % 12 + 12) % 12;
-        sampleMinor = st.getProperty ("minor", a.minor);
-        bpmFromUser = st.getProperty ("bpmFromUser", false);
-        keyFromUser = st.getProperty ("keyFromUser", false);
-        for (int i = 0; i < kNumPads; ++i)
-        {
-            const auto t = st.getChildWithProperty ("index", i);
-            Pad p;
-            if (t.isValid())
-            {
-                p.cue = t.getProperty ("cue", -1.0);
-                p.end = t.getProperty ("end", -1.0);
-                p.gainDb = t.getProperty ("gain", 0.0f);
-                p.pan = t.getProperty ("pan", 0.0f);
-                // 1.0/1.1 had tape-style "tape" pitch; it becomes the (time-kept) key shift.
-                p.keyShift = t.getProperty ("keyShift", t.getProperty ("tape", 0.0f));
-                p.stretch = t.getProperty ("stretch", 0.0f);
-                p.filter = t.getProperty ("filter", 0.0f);
-                p.favorite = t.getProperty ("favorite", false);
-                p.attackMs = t.getProperty ("attack", 1.0f);
-                p.releaseMs = t.getProperty ("release", 40.0f);
-                p.mode = (PadMode) (int) t.getProperty ("mode", 0);
-                p.reverse = t.getProperty ("reverse", false);
-                p.choke = t.getProperty ("choke", 0);
-                p.stemMask = (uint32_t) (juce::int64) t.getProperty ("stems", (juce::int64) 0xffffffff);
-            }
-            pads[(size_t) i] = sanitise (p, loaded->lengthSec());
-        }
+        // Restoring a project or a kit: use its tempo, key and pads instead of the fresh analysis.
+        applyPadState (*pendingPadState);
         pendingPadState.reset();
-        publishPads();
     }
     else
     {
@@ -904,6 +1077,7 @@ void FlayrChopProcessor::applyLoaded (std::shared_ptr<LoadedSample> loaded, bool
         sampleMinor = a.minor;
         if (! keepPads)
         {
+            clearHistory(); // a new track starts a new session: the old steps no longer apply
             pads.fill (Pad {});
             chop (analysis::ChopMode::Auto, kPadsPerBank, 0);
             selectedPad = 0;
@@ -1212,6 +1386,14 @@ void FlayrChopProcessor::timerCallback()
     for (auto& f : todo)
         f();
 
+    // A note played while MIDI learn was armed becomes the learned pad's note.
+    if (const int note = learnedNote.exchange (-1, std::memory_order_relaxed); note >= 0)
+    {
+        const int pad = learnPad.exchange (-1, std::memory_order_relaxed);
+        if (pad >= 0)
+            setPadNote (pad, note);
+    }
+
     // Saves from other threads read this snapshot; a few times a second keeps it current.
     if (! todo.empty() || ++snapshotTicks >= 3)
     {
@@ -1444,6 +1626,7 @@ void FlayrChopProcessor::movePads (const std::vector<int>& from, int toFirst, bo
             return; // would fall off the end: refuse rather than drop pads
         moves.push_back ({ to, pads[(size_t) f] });
     }
+    beginEdit (copy ? "Copy pads" : "Move pads");
     if (! copy)
         for (int f : from)
             pads[(size_t) f] = Pad {};
@@ -1743,6 +1926,93 @@ bool FlayrChopProcessor::exportBank (const juce::File& folder, int bankIndex, bo
 }
 
 //==============================================================================
+bool FlayrChopProcessor::saveKit (const juce::File& file, juce::String& error)
+{
+    if (sample == nullptr)
+    {
+        error = "Load a track before saving a kit";
+        return false;
+    }
+    juce::ValueTree root ("FlayrChop");
+    root.setProperty ("version", JucePlugin_VersionString, nullptr);
+    root.setProperty ("kit", 1, nullptr); // marks it as a kit, not a project
+    root.appendChild (buildSampleState(), nullptr);
+    const auto xml = root.createXml();
+    if (xml == nullptr)
+    {
+        error = "Couldn't build the kit";
+        return false;
+    }
+    file.getParentDirectory().createDirectory();
+    // The same binary XML blob a DAW project uses, so loadKit can run it through the hardened parser.
+    juce::MemoryBlock blob;
+    juce::AudioProcessor::copyXmlToBinary (*xml, blob);
+    const auto tmp = file.getSiblingFile (file.getFileName() + ".part");
+    if (! tmp.replaceWithData (blob.getData(), blob.getSize()))
+    {
+        tmp.deleteFile();
+        error = "Couldn't write " + file.getFileName();
+        return false;
+    }
+    if (! tmp.moveFileTo (file))
+    {
+        tmp.deleteFile();
+        error = "Couldn't write " + file.getFileName();
+        return false;
+    }
+    setStatus ("Kit saved: " + file.getFileName());
+    return true;
+}
+
+bool FlayrChopProcessor::loadKit (const juce::File& file, juce::String& error)
+{
+    if (busy != Busy::None)
+    {
+        error = "Wait for the current job to finish, then load the kit";
+        return false;
+    }
+    juce::MemoryBlock data;
+    if (! file.loadFileAsData (data) || data.getSize() == 0)
+    {
+        error = "Couldn't read " + file.getFileName();
+        return false;
+    }
+    auto xml = parseState (data.getData(), (int) data.getSize());
+    if (xml == nullptr || ! xml->hasTagName ("FlayrChop"))
+    {
+        error = "That isn't a ChimChops kit";
+        return false;
+    }
+    const auto root = juce::ValueTree::fromXml (*xml);
+    const auto s = cleanSampleState (root.getChildWithName ("Sample"));
+    const auto path = s.getProperty ("path").toString();
+    if (! s.isValid() || s.getNumChildren() == 0 || path.isEmpty())
+    {
+        error = "That kit has no pads";
+        return false;
+    }
+    if (! isSafeProjectPath (path) || ! juce::File (path).existsAsFile())
+    {
+        error = "The kit's source audio is missing: " + juce::File (path).getFileName();
+        return false;
+    }
+
+    beginEdit ("Load kit");
+    // Same audio already loaded: just take the layout (no reload, no re-render of the source).
+    if (sample != nullptr && (sampleOriginal.getFullPathName() == path || sample->file.getFullPathName() == path))
+    {
+        applyPadState (s);
+        setStatus ("Kit loaded: " + file.getFileNameWithoutExtension());
+        return true;
+    }
+    // Different audio: reuse the project-restore path so tempo, key and pads land with the sample.
+    pendingPadState = std::make_unique<juce::ValueTree> (s.createCopy());
+    restoreSample (path, s.getProperty ("libraryPath").toString());
+    setStatus ("Loading kit: " + file.getFileNameWithoutExtension());
+    return true;
+}
+
+//==============================================================================
 static bool onMessageThread()
 {
     const auto* mm = juce::MessageManager::getInstanceWithoutCreating();
@@ -1823,6 +2093,7 @@ juce::ValueTree FlayrChopProcessor::buildSampleState() const
         t.setProperty ("reverse", p.reverse, nullptr);
         t.setProperty ("choke", p.choke, nullptr);
         t.setProperty ("stems", (juce::int64) p.stemMask, nullptr);
+        t.setProperty ("note", padNote[(size_t) i], nullptr);
         s.appendChild (t, nullptr);
     }
     // A restored project not applied yet (sample missing or still loading) saves as it came in.
@@ -2020,7 +2291,7 @@ juce::ValueTree FlayrChopProcessor::cleanSampleState (const juce::ValueTree& s)
             juce::ValueTree pad ("Pad");
             pad.setProperty ("index", i, nullptr);
             copyProperties (t, pad, { "cue", "end", "gain", "pan", "keyShift", "tape", "stretch", "filter", "favorite", "attack", "release",
-                                      "mode", "reverse", "choke", "stems" },
+                                      "mode", "reverse", "choke", "stems", "note" },
                             kMaxValueChars);
             out.appendChild (pad, nullptr);
         }

@@ -137,7 +137,8 @@ void PadCell::paint (juce::Graphics& g)
     g.drawText (keyName, corner.removeFromTop (10.0f), juce::Justification::topRight, false);
     g.setFont (font (8.0f));
     g.setColour (dim);
-    g.drawText (noteName (kFirstPadNote + i), corner.removeFromTop (9.0f), juce::Justification::topRight, false);
+    g.drawText (proc.getPadNote (i) >= 0 ? noteName (proc.getPadNote (i)) : juce::String ("--"),
+                corner.removeFromTop (9.0f), juce::Justification::topRight, false);
 
     if (! p.hasCue())
     {
@@ -226,7 +227,7 @@ void PadCell::mouseDown (const juce::MouseEvent& e)
         return;
     }
     const bool keys = proc.apvts.getRawParameterValue ("keys")->load() > 0.5f;
-    playingNote = keys ? kKeysRootNote : kFirstPadNote + i;
+    playingNote = keys ? kKeysRootNote : proc.getPadNote (i);
     proc.triggerFromUI (playingNote, true);
 }
 

@@ -25,12 +25,22 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
 
     addAndMakeVisible (clearBtn);
     clearBtn.setTooltip ("Reset every selected pad");
-    clearBtn.onClick = [this] { editPad ([] (Pad& p) { p = Pad {}; }); };
+    clearBtn.onClick = [this] { editPad ([] (Pad& p) { p = Pad {}; }, "Reset pads"); };
     addAndMakeVisible (favoriteBtn);
     favoriteBtn.setClickingTogglesState (true);
     favoriteBtn.getProperties().set ("colour", (juce::int64) warn.getARGB());
     favoriteBtn.setTooltip ("Favourites survive auto-chop");
-    favoriteBtn.onClick = [this] { editPad ([this] (Pad& p) { p.favorite = favoriteBtn.getToggleState(); }); };
+    favoriteBtn.onClick = [this] { editPad ([this] (Pad& p) { p.favorite = favoriteBtn.getToggleState(); }, "Favorite"); };
+
+    addAndMakeVisible (noteBtn);
+    noteBtn.setTooltip ("MIDI note: click, then play a note to map this pad to it");
+    noteBtn.onClick = [this] {
+        if (proc.isMidiLearning())
+            proc.cancelMidiLearn();
+        else
+            proc.startMidiLearn (primaryPad());
+        refresh();
+    };
 
     addAndMakeVisible (advancedBtn);
     advancedBtn.setClickingTogglesState (true);
@@ -50,32 +60,32 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
     padGain.slider.setRange (-24.0, 12.0, 0.1);
     padGain.slider.setTextValueSuffix (" dB");
     padGain.slider.setDoubleClickReturnValue (true, 0.0);
-    padGain.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.gainDb = (float) padGain.slider.getValue(); }); };
+    padGain.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.gainDb = (float) padGain.slider.getValue(); }, "Pad level"); };
 
     setupKnob (padPan, "PAN");
     padPan.slider.setRange (-1.0, 1.0, 0.01);
     padPan.slider.getProperties().set ("bipolar", true);
     padPan.slider.setDoubleClickReturnValue (true, 0.0);
-    padPan.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.pan = (float) padPan.slider.getValue(); }); };
+    padPan.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.pan = (float) padPan.slider.getValue(); }, "Pad pan"); };
 
     setupKnob (padFilter, "FILTER");
     padFilter.slider.setRange (-1.0, 1.0, 0.01);
     padFilter.slider.getProperties().set ("bipolar", true);
     padFilter.slider.setTooltip ("Left: low-pass. Right: high-pass.");
     padFilter.slider.setDoubleClickReturnValue (true, 0.0);
-    padFilter.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.filter = (float) padFilter.slider.getValue(); }); };
+    padFilter.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.filter = (float) padFilter.slider.getValue(); }, "Pad filter"); };
 
     setupKnob (padAttack, "ATTACK");
     padAttack.slider.setRange (0.0, 2000.0, 0.1);
     padAttack.slider.setSkewFactorFromMidPoint (60.0);
     padAttack.slider.setTextValueSuffix (" ms");
-    padAttack.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.attackMs = (float) padAttack.slider.getValue(); }); };
+    padAttack.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.attackMs = (float) padAttack.slider.getValue(); }, "Pad attack"); };
 
     setupKnob (padRelease, "RELEASE");
     padRelease.slider.setRange (1.0, 4000.0, 0.1);
     padRelease.slider.setSkewFactorFromMidPoint (150.0);
     padRelease.slider.setTextValueSuffix (" ms");
-    padRelease.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.releaseMs = (float) padRelease.slider.getValue(); }); };
+    padRelease.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.releaseMs = (float) padRelease.slider.getValue(); }, "Pad release"); };
 
     setupKnob (padKey, "PITCH");
     padKey.slider.setRange (-24.0, 24.0, 1.0);
@@ -83,7 +93,7 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
     padKey.slider.getProperties().set ("bipolar", true);
     padKey.slider.setTooltip ("Change this pad's key, keeping its length (HQ Stretch)");
     padKey.slider.setDoubleClickReturnValue (true, 0.0);
-    padKey.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.keyShift = (float) padKey.slider.getValue(); }); };
+    padKey.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.keyShift = (float) padKey.slider.getValue(); }, "Pad pitch"); };
 
     setupKnob (padStretch, "STRETCH");
     padStretch.slider.setRange (-75.0, 300.0, 1.0);
@@ -91,7 +101,7 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
     padStretch.slider.getProperties().set ("bipolar", true);
     padStretch.slider.setTooltip ("Make this pad longer or shorter, keeping its pitch");
     padStretch.slider.setDoubleClickReturnValue (true, 0.0);
-    padStretch.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.stretch = (float) padStretch.slider.getValue(); }); };
+    padStretch.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.stretch = (float) padStretch.slider.getValue(); }, "Pad stretch"); };
 
     addAndMakeVisible (playbackCaption);
     playbackCaption.setText ("PLAYBACK", juce::dontSendNotification);
@@ -105,7 +115,7 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
     padMode.onChange = [this] {
         if (updating || padMode.getSelectedId() <= 0 || padMode.getSelectedId() == mixedId)
             return;
-        editPad ([this] (Pad& p) { p.mode = (PadMode) (padMode.getSelectedId() - 1); });
+        editPad ([this] (Pad& p) { p.mode = (PadMode) (padMode.getSelectedId() - 1); }, "Playback mode");
     };
     addAndMakeVisible (padChoke);
     padChoke.addItem ("No choke", 1);
@@ -116,13 +126,13 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
     padChoke.onChange = [this] {
         if (updating || padChoke.getSelectedId() <= 0 || padChoke.getSelectedId() == mixedId)
             return;
-        editPad ([this] (Pad& p) { p.choke = padChoke.getSelectedId() - 1; });
+        editPad ([this] (Pad& p) { p.choke = padChoke.getSelectedId() - 1; }, "Choke group");
     };
 
     addAndMakeVisible (padReverse);
     padReverse.setClickingTogglesState (true);
     padReverse.setTooltip ("Play this slice backwards");
-    padReverse.onClick = [this] { editPad ([this] (Pad& p) { p.reverse = padReverse.getToggleState(); }); };
+    padReverse.onClick = [this] { editPad ([this] (Pad& p) { p.reverse = padReverse.getToggleState(); }, "Reverse"); };
 
     for (int i = 0; i < kMaxStems; ++i)
     {
@@ -132,7 +142,7 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
             editPad ([this, i] (Pad& p) {
                 if (padStems[(size_t) i].getToggleState()) p.stemMask |= (1u << i);
                 else p.stemMask &= ~(1u << i);
-            });
+            }, "Stem mask");
         };
         addChildComponent (b);
     }
@@ -169,8 +179,6 @@ bool PadInspector::valueIsMixed (const std::function<float (const Pad&)>& get) c
     float firstValue = 0.0f;
     for (int i : sel)
     {
-        if (! proc.getPad (i).hasCue() && i != primaryPad())
-            continue;
         const float v = get (proc.getPad (i));
         if (first)
         {
@@ -183,17 +191,17 @@ bool PadInspector::valueIsMixed (const std::function<float (const Pad&)>& get) c
     return false;
 }
 
-void PadInspector::editPad (const std::function<void (Pad&)>& fn)
+void PadInspector::editPad (const std::function<void (Pad&)>& fn, const juce::String& editName)
 {
     if (updating)
         return;
     // Every selected pad gets the same change, empty pads included: their settings are real pad
     // state (saved with the project), and the selection must mean what it shows. One snapshot is
-    // published for the whole gesture.
+    // published for the whole gesture, and it is one undo step.
     auto selection = proc.getSelection();
     if (selection.empty())
         selection.push_back (primaryPad());
-    proc.updatePads (selection, fn);
+    proc.updatePads (selection, fn, editName);
     refresh();
     if (onChanged) onChanged();
 }
@@ -235,9 +243,12 @@ void PadInspector::refresh()
         title.setText ("PAD " + padLabel (i), juce::dontSendNotification);
         title.setColour (juce::Label::textColourId, p.hasCue() ? text : dim);
         if (p.hasCue())
+        {
+            const int note = proc.getPadNote (i);
             info.setText (timeString (p.cue) + "   " + juce::String (proc.padEnd (i) - p.cue, 2) + " s   "
-                              + padLabel (i) + "   note " + noteName (kFirstPadNote + i),
+                              + padLabel (i) + "   note " + (note >= 0 ? noteName (note) : juce::String ("none")),
                           juce::dontSendNotification);
+        }
         else
             info.setText ("Empty. Play the track and hit this pad, or drag on the waveform.",
                           juce::dontSendNotification);
@@ -267,6 +278,13 @@ void PadInspector::refresh()
     if (favoriteMixed) favoriteBtn.getProperties().set ("mixed", true); else favoriteBtn.getProperties().remove ("mixed");
     favoriteBtn.setButtonText (p.favorite ? juce::String::fromUTF8 ("\xe2\x98\x85 FAVORITE")
                                           : juce::String::fromUTF8 ("\xe2\x98\x86 FAVORITE"));
+
+    const int note = proc.getPadNote (i);
+    const bool learning = proc.getMidiLearnPad() == i;
+    noteBtn.setButtonText (learning ? "PLAY..." : (note >= 0 ? noteName (note) : juce::String ("--")));
+    noteBtn.setColour (juce::TextButton::textColourOffId, learning ? warn : textMid);
+    noteBtn.setTooltip (learning ? "Waiting for a note... click to cancel"
+                                 : "MIDI note: click, then play a note to map this pad to it");
     clearBtn.setEnabled (! sel.empty());
 
     const int stemCount = names.size();
@@ -336,7 +354,9 @@ void PadInspector::resized()
     header.removeFromRight (5);
     favoriteBtn.setBounds (header.removeFromRight (88).reduced (0, 3));
     title.setBounds (header);
-    info.setBounds (r.removeFromTop (16));
+    auto infoRow = r.removeFromTop (16);
+    noteBtn.setBounds (infoRow.removeFromRight (62));
+    info.setBounds (infoRow);
     r.removeFromTop (7);
 
     auto hairline = r.removeFromTop (1);

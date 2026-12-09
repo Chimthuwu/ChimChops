@@ -55,6 +55,7 @@ private:
 
     void choosFile();
     void showExportMenu();
+    void showKitMenu();
     void togglePlay();
     void nudgeSelection (int direction, bool big);
     void deleteSelection();

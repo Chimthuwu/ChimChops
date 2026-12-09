@@ -454,6 +454,92 @@ int main()
         CHECK (all >= 64, "saved state has %d pad entries, expected all 64", all);
     }
 
+    {
+        // Undo/redo, MIDI note mapping and kits (roadmap 1.1, 3.1 and 2.1).
+        FlayrChopProcessor a;
+        a.loadFile (wav);
+        CHECK (waitLoaded (a), "undo: never loaded");
+        const float before = a.getPad (3).gainDb;
+        chop::Pad p = a.getPad (3);
+        p.gainDb = -12.0f;
+        a.setPad (3, p, "Pad level");
+        CHECK (a.canUndo(), "undo: nothing was recorded");
+        CHECK (a.undo() && near (a.getPad (3).gainDb, before), "undo: pad level not restored (%.2f)",
+               (double) a.getPad (3).gainDb);
+        CHECK (a.canRedo() && a.redo() && near (a.getPad (3).gainDb, -12.0), "redo: pad level not reapplied (%.2f)",
+               (double) a.getPad (3).gainDb);
+
+        // One multi-pad edit is one undo step, and it restores every pad in the group.
+        a.updatePads ({ 4, 5, 6 }, [] (chop::Pad& q) { q.pan = 0.75f; }, "Pad pan");
+        CHECK (a.undo(), "undo: batch edit was not recorded");
+        CHECK (near (a.getPad (4).pan, 0.0) && near (a.getPad (5).pan, 0.0) && near (a.getPad (6).pan, 0.0),
+               "undo: batch restore is partial");
+
+        // Repeating the same edit (a slider drag) is coalesced into one step.
+        chop::Pad q = a.getPad (7);
+        q.gainDb = -1.0f;
+        a.setPad (7, q, "Pad level");
+        q.gainDb = -2.0f;
+        a.setPad (7, q, "Pad level");
+        CHECK (a.undo() && near (a.getPad (7).gainDb, 0.0), "undo: a gesture should be one step (gain %.2f)",
+               (double) a.getPad (7).gainDb);
+
+        // Note map: defaults, swap on duplicates, and triggering through the map.
+        CHECK (a.getPadNote (0) == chop::kFirstPadNote, "notes: default mapping is %d", a.getPadNote (0));
+        a.setPadNote (0, 60);
+        CHECK (a.getPadNote (0) == 60, "notes: map not applied");
+        a.setPadNote (1, 60); // pad 0 had it: they swap
+        CHECK (a.getPadNote (1) == 60 && a.getPadNote (0) == chop::kFirstPadNote + 1,
+               "notes: a duplicate should swap (%d, %d)", a.getPadNote (0), a.getPadNote (1));
+
+        a.prepareToPlay (48000.0, 512);
+        juce::AudioBuffer<float> buf (2, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+        a.processBlock (buf, midi);
+        bool padOnePlayed = false;
+        for (auto& v : a.sampler.views)
+            padOnePlayed = padOnePlayed || v.pad.load() == 1;
+        CHECK (padOnePlayed, "notes: note 60 did not trigger pad 1");
+
+        a.setPadNote (2, 72);
+        pump (0.3); // let the state snapshot catch up
+        FlayrChopProcessor mapped;
+        reopen (a, mapped);
+        CHECK (waitLoaded (mapped), "notes: reopen never loaded");
+        CHECK (mapped.getPadNote (2) == 72 && mapped.getPadNote (1) == 60,
+               "notes: mapping lost on reopen (%d, %d)", mapped.getPadNote (2), mapped.getPadNote (1));
+
+        // Kits: save the layout, wreck it, load it back.
+        const auto kit = dir.getChildFile ("state.flayrkit");
+        juce::String error;
+        CHECK (a.saveKit (kit, error), "kit: save failed: %s", error.toRawUTF8());
+        a.setPad (9, chop::Pad {}, "Reset pads");
+        a.setPadNote (5, 40);
+        CHECK (a.loadKit (kit, error), "kit: load failed: %s", error.toRawUTF8());
+        CHECK (a.getPad (9).hasCue(), "kit: pad 9 was not restored");
+        CHECK (a.getPadNote (2) == 72, "kit: the note map was not restored");
+
+        // A kit whose source audio has gone is refused with a clear error, not loaded empty.
+        const auto kitSource = writeWav (dir.getChildFile ("kit-source.wav"), 5.0);
+        const auto gone = dir.getChildFile ("gone.flayrkit");
+        {
+            FlayrChopProcessor maker;
+            maker.loadFile (kitSource);
+            CHECK (waitLoaded (maker), "kit: the maker never loaded");
+            CHECK (maker.saveKit (gone, error), "kit: second save failed: %s", error.toRawUTF8());
+        }
+        kitSource.deleteFile();
+        juce::String missingError;
+        CHECK (! a.loadKit (gone, missingError) && missingError.containsIgnoreCase ("missing"),
+               "kit: missing source not reported ('%s')", missingError.toRawUTF8());
+
+        FlayrChopProcessor noSample;
+        juce::String emptyError;
+        CHECK (! noSample.saveKit (dir.getChildFile ("nothing.flayrkit"), emptyError),
+               "kit: saving without a sample must be refused");
+    }
+
     testFormats (dir);
 
     {
