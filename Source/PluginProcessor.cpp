@@ -1051,6 +1051,7 @@ void FlayrChopProcessor::removeStems()
     s->id = (uint64_t) juce::Time::currentTimeMillis();
     source = s;
     renderer.request (currentRenderSettings());
+    status = "Stems removed"; // the old "Stems ready" line is stale once the mix is gone
     sendChangeMessage();
 }
 

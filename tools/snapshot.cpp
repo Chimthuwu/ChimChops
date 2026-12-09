@@ -2,7 +2,10 @@
 // of bank A in turn into a WAV, so the whole chain (decode, analysis, chop, HQ Stretch, pads)
 // can be checked by eye and ear.
 //
-//   FlayrChopSnapshot out.png track.mp3 [keyShift] [tempoBpm] [stems]
+//   FlayrChopSnapshot out.png track.mp3 [keyShift] [tempoBpm] [stems] [sizes]
+//
+// "sizes" also writes -compact (1000x700), -expanded (1600x1000) and -multi (a mixed-value
+// multi-selection at 1180x780), so the layout can be compared at several host window sizes.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
@@ -35,7 +38,7 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc < 3)
     {
-        std::printf ("usage: FlayrChopSnapshot out.png track [keyShift] [tempoBpm] [stems]\n");
+        std::printf ("usage: FlayrChopSnapshot out.png track [keyShift] [tempoBpm] [stems] [sizes]\n");
         return 1;
     }
     const juce::String outPath (argv[1]);
@@ -43,6 +46,7 @@ int main (int argc, char** argv)
     const int keyShift = argc > 3 ? juce::String (argv[3]).getIntValue() : 0;
     const double tempo = argc > 4 ? juce::String (argv[4]).getDoubleValue() : 0.0;
     const bool doStems = argc > 5 && juce::String (argv[5]) == "stems";
+    const bool captureSizes = argc > 6 && juce::String (argv[6]) == "sizes";
 
     FlayrChopProcessor proc;
     FakeHead head;
@@ -129,15 +133,51 @@ int main (int argc, char** argv)
     proc.selectedPad = 2;
 
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-    if (auto* e = dynamic_cast<FlayrChopEditor*> (ed.get()))
+    auto* e = dynamic_cast<FlayrChopEditor*> (ed.get());
+    if (e != nullptr)
         e->refreshAll();
-    waitFor ([&] { return false; }, 0.2);
-    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-    juce::File f (outPath);
-    f.deleteFile();
-    juce::FileOutputStream os (f);
-    juce::PNGImageFormat().writeImageToStream (img, os);
-    std::printf ("wrote %s\n", outPath.toRawUTF8());
+
+    auto writeShot = [&] (const juce::String& suffix)
+    {
+        waitFor ([&] { return false; }, 0.25);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        juce::File f (outPath.upToLastOccurrenceOf (".", false, false) + suffix + ".png");
+        f.deleteFile();
+        juce::FileOutputStream os (f);
+        juce::PNGImageFormat().writeImageToStream (img, os);
+        std::printf ("wrote %s (%dx%d)\n", f.getFullPathName().toRawUTF8(), img.getWidth(), img.getHeight());
+    };
+
+    writeShot ({});
+    if (captureSizes)
+    {
+        ed->setSize (1000, 700);
+        if (e != nullptr) e->refreshAll();
+        writeShot ("-compact");
+        ed->setSize (1600, 1000);
+        if (e != nullptr) e->refreshAll();
+        writeShot ("-expanded");
+        ed->setSize (1180, 780);
+        if (e != nullptr) e->refreshAll();
+
+        // The contextual inspector's multi-select state, with values that differ between pads.
+        proc.select (2, false);
+        proc.select (5, true);
+        auto p6 = proc.getPad (5);
+        p6.gainDb -= 3.0f;
+        p6.pan = 0.4f;
+        p6.mode = chop::PadMode::Gate;
+        proc.setPad (5, p6);
+        proc.selectedPad = 2;
+        if (e != nullptr) e->refreshAll();
+        writeShot ("-multi");
+        proc.select (2, false);
+        p6.gainDb += 3.0f;
+        p6.pan = 0.0f;
+        p6.mode = chop::PadMode::Trigger;
+        proc.setPad (5, p6);
+        if (e != nullptr) e->refreshAll();
+    }
 
     // Project round trip: a second instance restores the first one's state.
     auto p = proc.getPad (5);
@@ -221,14 +261,6 @@ int main (int argc, char** argv)
     const double followed = proc.getPlayhead();
     std::printf ("pad playhead: %.3f s (pad cue 20.000)\n", followed);
     expect (! proc.isPlaying() && std::abs (followed - 20.5) < 0.05, "playhead follows the pad that's playing");
-    {
-        waitFor ([&] { return false; }, 0.2);
-        auto shot = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-        juce::File pf (outPath.upToLastOccurrenceOf (".", false, false) + "-pad.png");
-        pf.deleteFile();
-        juce::FileOutputStream pos (pf);
-        juce::PNGImageFormat().writeImageToStream (shot, pos);
-    }
     proc.play();
     for (int b = 0; b < 8; ++b) proc.processBlock (blk, none);
     expect (proc.isPlaying() && proc.sampler.activeVoices() == 0 && std::abs (proc.getPlayhead() - followed) < 0.15,

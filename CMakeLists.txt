@@ -85,9 +85,9 @@ include(cmake/Stems.cmake)
 if(APPLE)
     set(FLAYR_CHOP_FORMATS AU VST3)
 elseif(WIN32)
-    set(FLAYR_CHOP_FORMATS VST3)
+    set(FLAYR_CHOP_FORMATS VST3 Standalone)
 else()
-    set(FLAYR_CHOP_FORMATS VST3 LV2)
+    set(FLAYR_CHOP_FORMATS VST3 LV2 Standalone)
 endif()
 
 juce_add_plugin(FlayrChop
@@ -113,7 +113,15 @@ set(FLAYR_CHOP_SOURCES
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/Renderer.cpp
-    Source/SampleLoader.cpp)
+    Source/SampleLoader.cpp
+    Source/ui/Theme.cpp
+    Source/ui/TransportBar.cpp
+    Source/ui/AnalysisBar.cpp
+    Source/ui/WaveformView.cpp
+    Source/ui/PadGrid.cpp
+    Source/ui/PadInspector.cpp
+    Source/ui/StemMixer.cpp
+    Source/ui/GlobalPanel.cpp)
 
 target_sources(FlayrChop PRIVATE ${FLAYR_CHOP_SOURCES})
 target_include_directories(FlayrChop PRIVATE Source)
@@ -237,10 +245,12 @@ if(FLAYR_CHOP_BUILD_TOOLS)
     target_link_libraries(FlayrChopSnapshot PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
         signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})
 
-
-    # A tiny real-window host for checking the editor as a DAW shows it.
-    juce_add_gui_app(FlayrChopMiniHost PRODUCT_NAME "FlayrChopMiniHost")
-    target_sources(FlayrChopMiniHost PRIVATE tools/minihost.cpp)
-    target_compile_definitions(FlayrChopMiniHost PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
-    target_link_libraries(FlayrChopMiniHost PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+    # A tiny real-window host for checking the editor as a DAW shows it. tools/minihost.cpp uses
+    # CoreGraphics window capture, so it is a macOS development tool only.
+    if(APPLE)
+        juce_add_gui_app(FlayrChopMiniHost PRODUCT_NAME "FlayrChopMiniHost")
+        target_sources(FlayrChopMiniHost PRIVATE tools/minihost.cpp)
+        target_compile_definitions(FlayrChopMiniHost PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+        target_link_libraries(FlayrChopMiniHost PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+    endif()
 endif()
