@@ -91,6 +91,9 @@ public:
     void setEnd (int pad, double seconds);
     void deletePads (const std::vector<int>& pads);
     void movePads (const std::vector<int>& from, int toFirst, bool copy); // keeps their layout
+    void copyPadsToClipboard (const std::vector<int>& from);
+    bool canPastePadsAt (int toFirst) const;
+    void pastePadsAt (int toFirst);
     int firstEmptyPad (int bankHint) const;
 
     // Selection (message thread). selectedPad is the primary one the inspector shows.
@@ -245,6 +248,7 @@ private:
     chop::Published<chop::PadTable> padTable;
     chop::Renderer renderer { rendered, keysRendered, padRendered };
     std::bitset<chop::kNumPads> selection;
+    std::vector<std::pair<int, chop::Pad>> padClipboard;
     double playheadSec = 0.0;
 
     // Transport commands into the audio thread, and cue hits coming back from MIDI.

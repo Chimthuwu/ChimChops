@@ -1772,6 +1772,42 @@ void FlayrChopProcessor::movePads (const std::vector<int>& from, int toFirst, bo
     publishPads();
 }
 
+void FlayrChopProcessor::copyPadsToClipboard (const std::vector<int>& from)
+{
+    padClipboard.clear();
+    int first = kNumPads;
+    for (int i : from)
+        if (juce::isPositiveAndBelow (i, kNumPads) && pads[(size_t) i].hasCue())
+            first = juce::jmin (first, i);
+    if (first == kNumPads)
+        return;
+    for (int i : from)
+        if (juce::isPositiveAndBelow (i, kNumPads) && pads[(size_t) i].hasCue())
+            padClipboard.push_back ({ i - first, pads[(size_t) i] });
+}
+
+bool FlayrChopProcessor::canPastePadsAt (int toFirst) const
+{
+    return ! padClipboard.empty() && juce::isPositiveAndBelow (toFirst, kNumPads)
+        && toFirst + padClipboard.back().first < kNumPads;
+}
+
+void FlayrChopProcessor::pastePadsAt (int toFirst)
+{
+    if (! canPastePadsAt (toFirst))
+        return;
+    beginEdit ("Paste pads");
+    selection.reset();
+    for (const auto& [offset, pad] : padClipboard)
+    {
+        const int dest = toFirst + offset;
+        pads[(size_t) dest] = pad;
+        selection.set ((size_t) dest);
+    }
+    selectedPad = toFirst + padClipboard.front().first;
+    publishPads();
+}
+
 int FlayrChopProcessor::firstEmptyPad (int bankHint) const
 {
     for (int k = 0; k < kNumBanks; ++k)

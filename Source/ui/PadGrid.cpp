@@ -19,7 +19,7 @@ PadCell::PadCell (FlayrChopProcessor& p, int absolutePad) : proc (p), pad (absol
     setWantsKeyboardFocus (true);
     setTitle ("Pad " + padLabel (pad));
     setDescription ("Enter triggers or selects. Shift and Enter extends selection. Shift and F10 opens pad actions."
-                    " Drag to move or Alt-drag to copy. Hold Alt and Shift to move between windows.");
+                    " Drag to move, Alt-drag or Ctrl-drag to copy. Hold Alt and Shift to move between windows.");
 }
 
 PadCell::~PadCell()
@@ -261,7 +261,7 @@ void PadCell::stopNote()
 
 void PadCell::showMenu()
 {
-    if (proc.selectedPad != pad)
+    if (! proc.isSelected (pad))
         select (false);
     const auto sel = proc.getSelection();
     const auto p = proc.getPad (pad);
@@ -271,14 +271,16 @@ void PadCell::showMenu()
     {
         m.addItem (5, "Reverse " + padLabel (pad) + " (R for selection)", true, p.reverse);
         m.addItem (2, p.favorite ? "Remove favorite" : "Make favorite");
-        m.addItem (3, "Copy " + what + " within this bank",
+        m.addItem (3, "Duplicate " + what + " to next available slots",
                    sel.back() - sel.front() < kPadsPerBank);
         m.addItem (4, "Spread " + padLabel (pad) + " across the bank in key (-7..+8)");
+        m.addItem (7, "Copy " + what);
         m.addSeparator();
         m.addItem (1, "Delete " + what);
     }
     else
         m.addItem (6, "Create Slice at Playhead", proc.hasSample());
+    m.addItem (8, "Paste here (replace destination)", proc.canPastePadsAt (pad));
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
                      [cell = juce::Component::SafePointer<PadCell> (this), sel, p] (int r) {
@@ -305,6 +307,8 @@ void PadCell::showMenu()
         if (r == 4) proc.keyShiftPad (i, bank * kPadsPerBank);
         if (r == 5) proc.reverseSlices ({ i });
         if (r == 6) proc.createSliceAtPlayhead (i);
+        if (r == 7) proc.copyPadsToClipboard (sel);
+        if (r == 8) proc.pastePadsAt (i);
         if (cell->onSelect) cell->onSelect();
     });
 }
@@ -341,8 +345,9 @@ void PadCell::mouseDrag (const juce::MouseEvent& e)
         return;
     stopNote();
     const int over = padAtScreen ? padAtScreen (e.getScreenPosition()) : -1;
+    const bool copyGesture = e.mods.isAltDown() || e.mods.isCtrlDown() || e.mods.isCommandDown();
     if (over < 0 && ! juce::Rectangle<int> (getTopLevelComponent()->getScreenBounds()).expanded (8).contains (e.getScreenPosition())
-        && onDragOut && ! e.mods.isAltDown())
+        && onDragOut && ! copyGesture)
     {
         dragging = true;
         if (onHoverPad) onHoverPad (-1);
@@ -359,7 +364,7 @@ void PadCell::mouseUp (const juce::MouseEvent& e)
     const int to = dropTarget >= 0 && padAtScreen ? padAtScreen (e.getScreenPosition()) : -1;
     if (onHoverPad) onHoverPad (-1);
     if (! dragging && to >= 0 && to != pad && onDropOnPad)
-        onDropOnPad (to, e.mods.isAltDown() && ! e.mods.isShiftDown());
+        onDropOnPad (to, (e.mods.isAltDown() || e.mods.isCtrlDown() || e.mods.isCommandDown()) && ! e.mods.isShiftDown());
     else if (! dragging && keepSelection && e.getDistanceFromDragStart() < 5)
         select (false);
     keepSelection = dragging = false;
