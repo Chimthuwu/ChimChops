@@ -87,20 +87,24 @@ project doesn't separate again.
    platform, from Finder or from your DAW's browser. Formats the operating system or the build can
    decode load too (M4A/AAC on macOS, WMA on Windows, Ogg Vorbis where its decoder is built in);
    the file chooser lists exactly what this machine can read.
-2. **Chop it live:** press **PLAY** (or space) and hit an empty pad (click it, press its computer
-   key, or play its MIDI note) where you want a cue. Late taps snap back to the hit you meant
-   (turn off **SNAP** for exact placement). Or let **AUTO-CHOP** do it: Find samples, every
-   beat/bar, Slicer from playhead, Random, or Key shift pad (one pad across the bank in key).
-3. **Edit cues on the waveform:** drag a cue's flag or line to move it, drag on empty waveform to
-   pull out a new cue, drag the tab at the bottom of a selected slice to set where it ends, and
-   nudge with **<** **>** or the arrow keys (shift: a 16th note). Click to move the playhead.
-4. **Pads:** pads with a cue play it; their computer keys are shown on each pad (A W S E D F T G
-   on the bottom rows, Y H U J K O L ; above). Shift-click to select several and every knob
-   changes them all. Drag a pad onto another to move it, Option-drag to copy. **SELECT ALL**,
-   **DELETE** (or backspace) and **CLEAR ALL** work on cues; favorites survive auto-chop.
-   With **FOLLOW MIDI** on (the default), a pad you play from your controller or DAW becomes the
-   selected pad, so its settings show; switch it off to keep them on the pad you clicked. To play a
-   pad from a different note, click the note (top right of the inspector) and hit the key you want.
+2. **Create slices:** select an empty pad and use **Create Slice at Playhead**. While the track
+   plays, MIDI hits on empty pads still drop cues and **SNAP** can move a late tap back to its
+   transient. **AUTO-CHOP** also offers beat, bar, random, and transient-based slicing.
+3. **Edit on the waveform:** drag a cue flag or line to move its start and drag a selected slice's
+   bottom handle to change its end. Shift-drag a range, then select an empty pad and choose
+   **Assign Waveform Range**. Alt-drag a slice onto an empty pad to copy it. Use **Reverse** or **R**
+   to change direction for selected slices, or right-click a pad or waveform region to reverse
+   that slice. Use **Page Up** or **Page Down** to transpose selected slices by a semitone.
+   Hold **Shift** to transpose by an octave. Numpad **+** doubles slice speed and numpad **?** halves it.
+   Numpad **\*** switches the selection between Stretch and Repitch. Repitch raises the pitch as the
+   slice speeds up and lowers it as the slice slows down. Press Enter on the waveform to audition the selected slice.
+4. **Work across banks:** choose **Single**, **2 Banks**, **2x2**, or **All Banks**. The editor's
+   minimum size grows with the workspace so all controls fit. Use **A?D** to show or hide banks. Click a bank's header to set the computer-keyboard bank and **Float Bank**
+   to open it separately. Use **Always on Top** to pin it and **Reattach** to put it back in the
+   workspace. Shift-click pads to select across banks. Drag to move, Alt-drag to copy, or hold
+   Alt+Shift to move across windows. The bank menu selects or clears just that bank. With
+   **FOLLOW MIDI** enabled, the inspector follows MIDI hits. To remap a pad, click its note in
+   the inspector and play the new note.
 5. Set the **KEY** and **TEMPO** you want. If a detection is off (marked **?** when unsure),
    click the BPM or key for alternatives, use **/2**, **x2** or **TAP**, or type the tempo in.
 6. **Drag pads out** of the plug-in into your DAW (several at once when selected). Slices are

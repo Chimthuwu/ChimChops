@@ -8,9 +8,26 @@ namespace
 {
 const char* const padKeys = "awsedftgyhujkol;";
 constexpr int bankRowHeight = 24;
+constexpr int minBankWidth = 280;
+constexpr int minBankHeight = 224;
+constexpr int bankNavigationHeight = 26;
+constexpr int bankSpacing = 8;
 } // namespace
 
-void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int pad) const
+PadCell::PadCell (FlayrChopProcessor& p, int absolutePad) : proc (p), pad (absolutePad)
+{
+    setWantsKeyboardFocus (true);
+    setTitle ("Pad " + padLabel (pad));
+    setDescription ("Enter triggers or selects. Shift and Enter extends selection. Shift and F10 opens pad actions."
+                    " Drag to move or Alt-drag to copy. Hold Alt and Shift to move between windows.");
+}
+
+PadCell::~PadCell()
+{
+    stopNote();
+}
+
+void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int sliceIndex) const
 {
     const auto* s = proc.getSample();
     if (s == nullptr)
@@ -20,9 +37,9 @@ void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int
     if (n <= 1)
         return;
 
-    const auto p = proc.getPad (pad);
+    const auto p = proc.getPad (sliceIndex);
     const double len = juce::jmax (1e-9, s->lengthSec());
-    const double end = proc.padEnd (pad);
+    const double end = proc.padEnd (sliceIndex);
     const double from = juce::jlimit (0.0, len, p.cue);
     const double to = juce::jlimit (from, len, end);
     const int a = juce::jlimit (0, n - 1, (int) (from / len * n));
@@ -31,7 +48,7 @@ void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int
 
     // The slice is scaled to its own peak, so quiet material still reads as a waveform instead of a
     // flat line and every pad thumbnail is legible without lying about relative level.
-    std::vector<float> peaks ((size_t) steps, 0.0f);
+    std::array<float, 56> peaks {};
     float loudest = 0.0f;
     for (int k = 0; k < steps; ++k)
     {
@@ -51,7 +68,7 @@ void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int
     for (int k = 0; k < steps; ++k)
     {
         const float x = area.getX() + area.getWidth() * (float) k / (float) (steps - 1);
-        shape.lineTo (x, mid - juce::jlimit (0.0f, 1.0f, peaks[(size_t) k] * scale) * amp);
+        shape.lineTo (x, mid - juce::jlimit (0.0f, 1.0f, peaks[(size_t) (p.reverse ? steps - 1 - k : k)] * scale) * amp);
     }
     shape.lineTo (area.getRight(), mid);
 
@@ -62,7 +79,7 @@ void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int
 
     // The thumbnail keeps the pad's identity but borrows the waveform gradient, so the grid and the
     // main view read as the same instrument.
-    const auto tint = proc.theme.padColour (pad);
+    const auto tint = proc.theme.padColour (sliceIndex);
     juce::ColourGradient grad (tint.withAlpha (0.30f), area.getX(), area.getCentreY(),
                                proc.theme.waveformAt (0.72f).withAlpha (0.18f), area.getRight(), area.getCentreY(),
                                false);
@@ -70,6 +87,30 @@ void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int
     g.fillPath (filled);
     g.setColour (tint.withAlpha (0.85f));
     g.strokePath (shape, juce::PathStrokeType (1.0f));
+}
+
+void PadCell::paintThumbnail (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    const auto* sample = proc.getSample();
+    if (sample == nullptr || area.isEmpty())
+        return;
+    const auto p = proc.getPad (pad);
+    const auto end = proc.padEnd (pad);
+    const int theme = proc.theme.version();
+    if (! thumbnail.isValid() || thumbnail.getWidth() != area.getWidth() || thumbnail.getHeight() != area.getHeight()
+        || sample != thumbnailSample || p.cue != thumbnailStart || end != thumbnailEnd
+        || theme != thumbnailTheme || p.reverse != thumbnailReversed)
+    {
+        thumbnail = juce::Image (juce::Image::ARGB, area.getWidth(), area.getHeight(), true);
+        juce::Graphics imageGraphics (thumbnail);
+        drawThumbnail (imageGraphics, thumbnail.getBounds().toFloat(), pad);
+        thumbnailSample = sample;
+        thumbnailStart = p.cue;
+        thumbnailEnd = end;
+        thumbnailTheme = theme;
+        thumbnailReversed = p.reverse;
+    }
+    g.drawImageAt (thumbnail, area.getX(), area.getY());
 }
 
 void PadCell::paint (juce::Graphics& g)
@@ -102,7 +143,7 @@ void PadCell::paint (juce::Graphics& g)
         g.fillRoundedRectangle (b.withHeight (2.5f).reduced (1.0f, 0.0f), 1.2f);
     }
 
-    if (dropHover == i)
+    if (dropHighlighted)
     {
         g.setColour (proc.theme.accent().withAlpha (0.18f));
         g.fillRoundedRectangle (b, 6.0f);
@@ -120,6 +161,12 @@ void PadCell::paint (juce::Graphics& g)
     g.setColour (selected ? proc.theme.accent()
                           : (p.hasCue() ? proc.theme.border().brighter (0.30f) : proc.theme.border()));
     g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, primary ? 2.0f : (selected ? 1.5f : 1.0f));
+
+    if (hasKeyboardFocus (false))
+    {
+        g.setColour (textMid);
+        g.drawRoundedRectangle (b.reduced (3.0f), 4.0f, 1.0f);
+    }
 
     if (primary)
     {
@@ -144,7 +191,8 @@ void PadCell::paint (juce::Graphics& g)
     const juce::String keyName = juce::String::charToString ((juce::juce_wchar) padKeys[i % kPadsPerBank]).toUpperCase();
     g.setFont (font (8.5f, true));
     g.setColour (p.hasCue() ? textMid : dim.withAlpha (0.75f));
-    g.drawText (keyName, corner.removeFromTop (10.0f), juce::Justification::topRight, false);
+    if (proc.bank == i / kPadsPerBank)
+        g.drawText (keyName, corner.removeFromTop (10.0f), juce::Justification::topRight, false);
     g.setFont (font (8.0f));
     g.setColour (dim);
     g.drawText (proc.getPadNote (i) >= 0 ? noteName (proc.getPadNote (i)) : juce::String ("--"),
@@ -158,162 +206,237 @@ void PadCell::paint (juce::Graphics& g)
         return;
     }
 
-    auto thumb = inner.removeFromTop (juce::jmax (12.0f, inner.getHeight() * 0.58f)).reduced (0.0f, 1.0f);
-    drawThumbnail (g, thumb, i);
-    inner.removeFromTop (2.0f);
+    const auto bottom = inner.removeFromBottom (12.0f);
+    if (inner.getHeight() >= 7.0f)
+        paintThumbnail (g, inner.reduced (0.0f, 1.0f).toNearestInt());
 
     const double length = proc.padEnd (i) - p.cue;
-    auto bottom = inner.removeFromBottom (13.0f);
+    auto duration = bottom;
     if (p.favorite)
     {
         g.setColour (warn);
         g.setFont (font (9.0f, true));
-        g.drawText (juce::String::fromUTF8 ("\xe2\x98\x85"), bottom.removeFromLeft (11.0f),
+        g.drawText (juce::String::fromUTF8 ("\xe2\x98\x85"), duration.removeFromLeft (11.0f),
                     juce::Justification::bottomLeft, false);
     }
     g.setColour (text);
     g.setFont (monoFont (10.0f, true));
-    g.drawText (juce::String (length, 2) + "s", bottom, juce::Justification::bottomLeft, false);
+    g.drawText (juce::String (length, 2) + "s", duration.removeFromLeft (36.0f), juce::Justification::bottomLeft, false);
 
     juce::String badges;
     if (p.mode == PadMode::Gate) badges << "G ";
     if (p.mode == PadMode::Loop) badges << "L ";
     if (p.reverse) badges << "REV ";
+    if (p.repitch) badges << "RP ";
     if (p.stemMask != 0xffffffffu && proc.numStems() > 0) badges << "STEM ";
     if (badges.isNotEmpty())
     {
         g.setColour (p.mode == PadMode::Trigger && ! p.reverse ? dim : proc.theme.accent().withAlpha (0.75f));
         g.setFont (font (8.5f, true));
-        g.drawText (badges.trim(), inner, juce::Justification::bottomRight, false);
+        g.drawText (badges.trim(), duration, juce::Justification::bottomRight, false);
     }
+}
+
+void PadCell::select (bool additive)
+{
+    proc.select (pad, additive);
+    if (onSelect) onSelect();
+}
+
+void PadCell::startNote()
+{
+    if (! auditioning && proc.getPad (pad).hasCue())
+    {
+        proc.triggerPadFromUI (pad, true);
+        auditioning = true;
+    }
+}
+
+void PadCell::stopNote()
+{
+    if (auditioning)
+        proc.triggerPadFromUI (pad, false);
+    auditioning = false;
+}
+
+void PadCell::showMenu()
+{
+    if (proc.selectedPad != pad)
+        select (false);
+    const auto sel = proc.getSelection();
+    const auto p = proc.getPad (pad);
+    const auto what = sel.size() > 1 ? juce::String ((int) sel.size()) + " pads" : padLabel (pad);
+    juce::PopupMenu m;
+    if (p.hasCue())
+    {
+        m.addItem (5, "Reverse " + padLabel (pad) + " (R for selection)", true, p.reverse);
+        m.addItem (2, p.favorite ? "Remove favorite" : "Make favorite");
+        m.addItem (3, "Copy " + what + " within this bank",
+                   sel.back() - sel.front() < kPadsPerBank);
+        m.addItem (4, "Spread " + padLabel (pad) + " across the bank in key (-7..+8)");
+        m.addSeparator();
+        m.addItem (1, "Delete " + what);
+    }
+    else
+        m.addItem (6, "Create Slice at Playhead", proc.hasSample());
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                     [cell = juce::Component::SafePointer<PadCell> (this), sel, p] (int r) {
+        if (cell == nullptr || r == 0)
+            return;
+        auto& proc = cell->proc;
+        const int i = cell->pad;
+        const int bank = i / kPadsPerBank;
+        if (r == 1) proc.deletePads (sel);
+        if (r == 2) proc.updatePads (sel, [p] (Pad& q) { q.favorite = ! p.favorite; }, "Favorite");
+        if (r == 3)
+        {
+            const int first = bank * kPadsPerBank;
+            const int span = sel.back() - sel.front();
+            for (int to = first; to + span < first + kPadsPerBank; ++to)
+                if (std::all_of (sel.begin(), sel.end(), [&proc, to, base = sel.front()] (int from) {
+                    return ! proc.getPad (to + from - base).hasCue();
+                }))
+                {
+                    proc.movePads (sel, to, true);
+                    break;
+                }
+        }
+        if (r == 4) proc.keyShiftPad (i, bank * kPadsPerBank);
+        if (r == 5) proc.reverseSlices ({ i });
+        if (r == 6) proc.createSliceAtPlayhead (i);
+        if (cell->onSelect) cell->onSelect();
+    });
 }
 
 void PadCell::mouseDown (const juce::MouseEvent& e)
 {
-    const int i = index();
-    dragging = false;
-    dropHover = -1;
+    dragging = keepSelection = false;
+    dropTarget = -1;
+    grabKeyboardFocus();
     if (e.mods.isPopupMenu())
     {
-        if (! proc.isSelected (i))
-            proc.select (i, false);
-        if (onSelect) onSelect();
-        juce::PopupMenu m;
-        const auto sel = proc.getSelection();
-        const juce::String what = sel.size() > 1 ? juce::String ((int) sel.size()) + " pads" : padLabel (i);
-        m.addItem (1, "Delete " + what);
-        m.addItem (2, proc.getPad (i).favorite ? "Remove favorite" : "Make favorite");
-        m.addItem (3, "Copy " + what + " to the next free pads");
-        m.addItem (4, "Spread " + padLabel (i) + " across the bank in key (-7..+8)", proc.getPad (i).hasCue());
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, i, sel] (int r) {
-            if (r == 1) proc.deletePads (sel);
-            if (r == 2)
-                for (int k : sel) { auto p = proc.getPad (k); p.favorite = ! proc.getPad (i).favorite; proc.setPad (k, p); }
-            if (r == 3)
-            {
-                const int to = proc.firstEmptyPad (proc.bank);
-                if (to >= 0) proc.movePads (sel, to, true);
-            }
-            if (r == 4) proc.keyShiftPad (i, proc.bank * kPadsPerBank);
-            if (onSelect) onSelect();
-        });
+        showMenu();
         return;
     }
-    if (e.mods.isShiftDown() || e.mods.isCommandDown())
+    if (! e.mods.isLeftButtonDown())
+        return;
+    if (! e.mods.isAltDown() && (e.mods.isShiftDown() || e.mods.isCommandDown()))
     {
-        proc.select (i, true);
-        if (onSelect) onSelect();
+        select (true);
         return;
     }
-    keepSelection = proc.isSelected (i) && proc.getSelection().size() > 1;
+    keepSelection = proc.isSelected (pad) && proc.getSelection().size() > 1;
     if (! keepSelection)
-        proc.select (i, false);
-    if (onSelect) onSelect();
-
-    if (! proc.getPad (i).hasCue())
-    {
-        proc.setCueAtPlayhead (i);
-        if (onSelect) onSelect();
-        return;
-    }
-    const bool keys = proc.apvts.getRawParameterValue ("keys")->load() > 0.5f;
-    playingNote = keys ? kKeysRootNote : proc.getPadNote (i);
-    proc.triggerFromUI (playingNote, true);
+        select (false);
+    else if (proc.selectedPad != pad)
+        proc.select (pad, false, true);
+    startNote();
 }
 
 void PadCell::mouseDrag (const juce::MouseEvent& e)
 {
-    if (dragging || e.mods.isPopupMenu() || ! proc.getPad (index()).hasCue() || e.getDistanceFromDragStart() < 5)
+    if (dragging || ! e.mods.isLeftButtonDown() || e.mods.isPopupMenu()
+        || (e.mods.isShiftDown() && ! e.mods.isAltDown()) || ! proc.getPad (pad).hasCue() || e.getDistanceFromDragStart() < 5)
         return;
-    if (playingNote >= 0)
-    {
-        proc.triggerFromUI (playingNote, false);
-        playingNote = -1;
-    }
+    stopNote();
     const int over = padAtScreen ? padAtScreen (e.getScreenPosition()) : -1;
-    if (over < 0)
+    if (over < 0 && ! juce::Rectangle<int> (getTopLevelComponent()->getScreenBounds()).expanded (8).contains (e.getScreenPosition())
+        && onDragOut && ! e.mods.isAltDown())
     {
         dragging = true;
-        dropHover = -1;
-        if (onDragOut) onDragOut (e);
+        if (onHoverPad) onHoverPad (-1);
+        onDragOut (e);
         return;
     }
-    if (over != dropHover)
-    {
-        dropHover = over;
-        repaint();
-        if (auto* parent = getParentComponent())
-            parent->repaint();
-    }
+    dropTarget = over;
+    if (onHoverPad) onHoverPad (over == pad ? -1 : over);
 }
 
 void PadCell::mouseUp (const juce::MouseEvent& e)
 {
-    if (playingNote >= 0)
-        proc.triggerFromUI (playingNote, false);
-    playingNote = -1;
-    const int i = index();
-    if (! dragging && dropHover >= 0 && dropHover != i && onDropOnPad)
-        onDropOnPad (dropHover, e.mods.isAltDown());
+    stopNote();
+    const int to = dropTarget >= 0 && padAtScreen ? padAtScreen (e.getScreenPosition()) : -1;
+    if (onHoverPad) onHoverPad (-1);
+    if (! dragging && to >= 0 && to != pad && onDropOnPad)
+        onDropOnPad (to, e.mods.isAltDown() && ! e.mods.isShiftDown());
     else if (! dragging && keepSelection && e.getDistanceFromDragStart() < 5)
-        proc.select (i, false);
-    keepSelection = false;
-    dropHover = -1;
-    dragging = false;
-    if (onSelect) onSelect();
+        select (false);
+    keepSelection = dragging = false;
+    dropTarget = -1;
+}
+
+bool PadCell::keyPressed (const juce::KeyPress& key)
+{
+    if (key.getKeyCode() == juce::KeyPress::F10Key && key.getModifiers().isShiftDown())
+    {
+        showMenu();
+        return true;
+    }
+    if (key.getKeyCode() == juce::KeyPress::returnKey)
+    {
+        if (! keyboardAudition)
+        {
+            keyboardAudition = true;
+            select (key.getModifiers().isShiftDown());
+            if (! key.getModifiers().isShiftDown())
+                startNote();
+        }
+        return true;
+    }
+    return false;
+}
+
+bool PadCell::keyStateChanged (bool)
+{
+    if (keyboardAudition && ! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::returnKey))
+    {
+        stopNote();
+        keyboardAudition = false;
+    }
+    return false;
+}
+
+void PadCell::focusGained (FocusChangeType)
+{
+    repaint();
+}
+
+void PadCell::focusLost (FocusChangeType)
+{
+    stopNote();
+    keyboardAudition = false;
+    repaint();
 }
 
 //==============================================================================
-PadGrid::PadGrid (FlayrChopProcessor& p) : proc (p)
+PadGrid::PadGrid (FlayrChopProcessor& p, int bankIndex) : proc (p), bank (bankIndex)
 {
-    for (int b = 0; b < kNumBanks; ++b)
-    {
-        auto& btn = bankBtns[(size_t) b];
-        btn.setButtonText (juce::String::charToString ((juce::juce_wchar) ('A' + b)));
-        btn.setRadioGroupId (201);
-        btn.setClickingTogglesState (true);
-        btn.onClick = [this, b] {
-            if (bankBtns[(size_t) b].getToggleState())
-            {
-                proc.bank = b;
-                if (onChanged) onChanged();
-            }
-        };
-        addAndMakeVisible (btn);
-    }
+    setTitle ("Bank " + juce::String::charToString ('A' + bank));
+    addAndMakeVisible (keyboardBank);
+    keyboardBank.setButtonText (getTitle().toUpperCase());
+    keyboardBank.setTitle ("Make " + getTitle() + " the computer keyboard bank");
+    keyboardBank.setTooltip (keyboardBank.getTitle());
+    keyboardBank.onClick = [this] {
+        proc.bank = bank;
+        proc.sendChangeMessage();
+        if (onChanged) onChanged();
+    };
+    addAndMakeVisible (action);
+    addAndMakeVisible (hide);
+    addAndMakeVisible (menu);
+    menu.setTitle (getTitle() + " actions");
+    menu.setTooltip (menu.getTitle());
+    menu.onClick = [this] { showBankMenu(); };
     for (int i = 0; i < kPadsPerBank; ++i)
     {
-        auto cell = std::make_unique<PadCell> (proc, i);
+        auto cell = std::make_unique<PadCell> (proc, bank * kPadsPerBank + i);
         cell->onSelect = [this] { if (onChanged) onChanged(); };
         cell->padAtScreen = [this] (juce::Point<int> screen) {
-            const auto local = getLocalPoint (nullptr, screen);
-            for (auto& c : cells)
-                if (c->getBounds().contains (local))
-                    return c->index();
-            return -1;
+            return findDropTarget ? findDropTarget (screen) : padAtScreen (screen);
         };
-        cell->onDropOnPad = [this, raw = cell.get()] (int to, bool copy) {
-            const int from = raw->index();
+        cell->onHoverPad = [this] (int pad) { if (onHoverPad) onHoverPad (pad); };
+        cell->onDropOnPad = [this, from = cell->index()] (int to, bool copy) {
             auto sel = proc.getSelection();
             if (std::find (sel.begin(), sel.end(), from) == sel.end())
                 sel = { from };
@@ -326,43 +449,80 @@ PadGrid::PadGrid (FlayrChopProcessor& p) : proc (p)
     }
 }
 
+void PadGrid::showBankMenu()
+{
+    std::vector<int> populated;
+    const int first = bank * kPadsPerBank;
+    for (int i = first; i < first + kPadsPerBank; ++i)
+        if (proc.getPad (i).hasCue())
+            populated.push_back (i);
+
+    juce::PopupMenu items;
+    items.addItem (1, "Select All in " + getTitle(), ! populated.empty());
+    items.addSeparator();
+    items.addItem (2, "Clear " + getTitle(), ! populated.empty());
+    items.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&menu),
+                         [grid = juce::Component::SafePointer<PadGrid> (this), populated] (int result) {
+        if (grid == nullptr || result == 0)
+            return;
+        if (result == 1)
+            grid->proc.selectAll (grid->bank);
+        if (result == 2)
+            grid->proc.updatePads (populated, [] (Pad& pad) { pad = {}; }, "Clear bank");
+        if (grid->onChanged) grid->onChanged();
+    });
+}
+
+int PadGrid::padAtScreen (juce::Point<int> screen) const
+{
+    if (! isShowing())
+        return -1;
+    for (auto* c = static_cast<const juce::Component*> (this); c != nullptr; c = c->getParentComponent())
+        if (! c->getScreenBounds().contains (screen))
+            return -1;
+    const auto local = getLocalPoint (nullptr, screen);
+    for (const auto& c : cells)
+        if (c->getBounds().contains (local))
+            return c->index();
+    return -1;
+}
+
+void PadGrid::setDropTarget (int target)
+{
+    for (auto& c : cells)
+        c->setDropHighlighted (c->index() == target);
+}
+
 void PadGrid::paint (juce::Graphics& g)
 {
+    const int used = (int) std::count_if (cells.begin(), cells.end(), [this] (const auto& cell) {
+        return proc.getPad (cell->index()).hasCue();
+    });
     g.setColour (dim);
-    g.setFont (font (textCaption, true));
-    g.drawText ("PADS", 0, 0, 44, bankRowHeight, juce::Justification::centredLeft, false);
-
-    // A compact count of the pads in use in the current bank.
-    int used = 0;
-    for (int i = proc.bank * kPadsPerBank; i < (proc.bank + 1) * kPadsPerBank; ++i)
-        used += proc.getPad (i).hasCue() ? 1 : 0;
-    g.setColour (dim.withAlpha (0.75f));
-    g.setFont (font (9.5f, false));
-    g.drawText (juce::String (used) + " / " + juce::String (kPadsPerBank), 0, 0, getWidth(), bankRowHeight,
-                juce::Justification::centredRight, false);
+    g.setFont (monoFont (10.0f));
+    g.drawText (juce::String (used) + " / " + juce::String (kPadsPerBank), 66, 0, 52, bankRowHeight,
+                juce::Justification::centredLeft, false);
 }
 
 void PadGrid::resized()
 {
     auto r = getLocalBounds();
-    auto banks = r.removeFromTop (bankRowHeight);
-    banks.removeFromLeft (48);
-    for (auto& b : bankBtns)
-        b.setBounds (banks.removeFromLeft (34).reduced (2, 1));
-
-    r.removeFromTop (2);
+    auto header = r.removeFromTop (bankRowHeight);
+    keyboardBank.setBounds (header.removeFromLeft (64).reduced (1, 2));
+    menu.setBounds (header.removeFromRight (24).reduced (1, 2));
+    hide.setBounds (header.removeFromRight (69).reduced (1, 2));
+    action.setBounds (header.removeFromRight (juce::jmin (140, header.getWidth() - 51)).reduced (1, 2));
     const int cellW = r.getWidth() / 4, cellH = r.getHeight() / 4;
     for (int i = 0; i < kPadsPerBank; ++i)
     {
-        const int col = i % 4, row = 3 - i / 4; // bottom row is pad 1, like an MPC
+        const int col = i % 4, row = 3 - i / 4;
         cells[(size_t) i]->setBounds (r.getX() + col * cellW, r.getY() + row * cellH, cellW, cellH);
     }
 }
 
 void PadGrid::refresh()
 {
-    for (int b = 0; b < kNumBanks; ++b)
-        bankBtns[(size_t) b].setToggleState (b == proc.bank, juce::dontSendNotification);
+    keyboardBank.setToggleState (proc.bank == bank, juce::dontSendNotification);
     for (auto& c : cells)
         c->repaint();
     repaint();
@@ -370,17 +530,235 @@ void PadGrid::refresh()
 
 void PadGrid::updateLevels (const std::array<float, kNumPads>& targets)
 {
+    if (! isShowing())
+        return;
     for (auto& c : cells)
     {
-        const int i = c->index();
-        const float target = targets[(size_t) i];
-        const float next = target > levels[(size_t) i] ? target : levels[(size_t) i] * 0.82f;
-        if (std::abs (next - levels[(size_t) i]) > 0.005f)
+        const float target = targets[(size_t) c->index()];
+        const float next = target > c->level ? target : c->level * 0.82f;
+        if (std::abs (next - c->level) > 0.005f || (target == 0.0f && next < 0.01f && c->level > 0.0f))
         {
-            levels[(size_t) i] = next;
-            c->level = next;
+            c->level = next < 0.01f ? 0.0f : next;
             c->repaint();
         }
     }
+}
+
+//==============================================================================
+PadBanks::PadBanks (FlayrChopProcessor& p) : proc (p)
+{
+    layout.setTitle ("Pad bank layout");
+    addAndMakeVisible (layout);
+    layout.addItem ("Single", (int) Layout::Single);
+    layout.addItem ("2 Banks", (int) Layout::TwoBanks);
+    layout.addItem ("2x2", (int) Layout::Grid);
+    layout.addItem ("All Banks", (int) Layout::AllBanks);
+    layout.setSelectedId ((int) Layout::TwoBanks, juce::dontSendNotification);
+    layout.onChange = [this] { chooseLayout(); };
+    for (int b = 0; b < kNumBanks; ++b)
+    {
+        auto& button = bankButtons[(size_t) b];
+        addAndMakeVisible (button);
+        button.setButtonText (juce::String::charToString ('A' + b));
+        button.setTitle ("Show or hide Bank " + button.getButtonText());
+        button.onClick = [this, b] { toggleBank (b); };
+
+        auto& grid = grids[(size_t) b];
+        grid = std::make_unique<PadGrid> (proc, b);
+        grid->headerAction().setButtonText ("Float Bank");
+        grid->headerAction().setTitle ("Open Floating Bank " + button.getButtonText());
+        grid->headerAction().setTooltip (grid->headerAction().getTitle());
+        grid->headerAction().onClick = [this, b] { if (onOpenBank) onOpenBank (b); };
+        grid->visibilityAction().setButtonText ("Hide");
+        grid->visibilityAction().setTitle ("Hide Bank " + button.getButtonText());
+        grid->visibilityAction().onClick = [this, b] { toggleBank (b); };
+        grid->onChanged = [this] { if (onChanged) onChanged(); };
+        grid->findDropTarget = [this] (auto screen) { return findDropTarget ? findDropTarget (screen) : padAtScreen (screen); };
+        grid->onHoverPad = [this] (int pad) { if (onHoverPad) onHoverPad (pad); };
+        grid->onDragOut = [this] (const auto& e) { if (onDragOut) onDragOut (e); };
+        addChildComponent (*grid);
+    }
+    lastKeyboardBank = proc.bank;
+    chosen.set (0);
+    chosen.set (1);
+    refresh();
+}
+
+void PadBanks::restorePreferences (int layoutId, int visibilityMask)
+{
+    layout.setSelectedId (juce::jlimit ((int) Layout::Single, (int) Layout::AllBanks, layoutId),
+                          juce::dontSendNotification);
+    chosen = std::bitset<kNumBanks> ((unsigned long long) visibilityMask);
+    if (chosen.none() && layout.getSelectedId() == (int) Layout::Single)
+        chosen.set ((size_t) proc.bank);
+    refresh();
+}
+
+void PadBanks::chooseLayout()
+{
+    chosen.reset();
+    const auto mode = (Layout) layout.getSelectedId();
+    if (mode == Layout::Single || mode == Layout::TwoBanks)
+    {
+        chosen.set ((size_t) proc.bank);
+        if (mode == Layout::TwoBanks)
+            chosen.set ((size_t) ((proc.bank + 1) % kNumBanks));
+    }
+    else
+        chosen.set();
+    changed();
+}
+
+void PadBanks::toggleBank (int bank)
+{
+    if (detached.test ((size_t) bank))
+    {
+        if (onOpenBank) onOpenBank (bank);
+        return;
+    }
+    if (layout.getSelectedId() == (int) Layout::Single && ! chosen.test ((size_t) bank))
+    {
+        proc.bank = bank;
+        chosen.reset();
+        chosen.set ((size_t) bank);
+    }
+    else
+    {
+        chosen.flip ((size_t) bank);
+        if (chosen.count() > 2 && layout.getSelectedId() == (int) Layout::TwoBanks)
+            layout.setSelectedId ((int) Layout::Grid, juce::dontSendNotification);
+    }
+    changed();
+}
+
+void PadBanks::setDetached (int bank, bool floating)
+{
+    detached.set ((size_t) bank, floating);
+    if (! floating)
+    {
+        if (layout.getSelectedId() == (int) Layout::Single)
+            chosen.reset();
+        chosen.set ((size_t) bank);
+    }
+    changed();
+}
+
+bool PadBanks::showsBank (int bank) const
+{
+    return chosen.test ((size_t) bank) && ! detached.test ((size_t) bank);
+}
+
+int PadBanks::visibleBankCount() const
+{
+    return (int) (chosen & ~detached).count();
+}
+
+void PadBanks::changed()
+{
+    refresh();
+    if (onChanged) onChanged();
+}
+
+void PadBanks::refresh()
+{
+    if (lastKeyboardBank != proc.bank)
+    {
+        lastKeyboardBank = proc.bank;
+        if (layout.getSelectedId() == (int) Layout::Single)
+        {
+            chosen.reset();
+            chosen.set ((size_t) proc.bank);
+        }
+    }
+    for (int b = 0; b < kNumBanks; ++b)
+    {
+        auto& button = bankButtons[(size_t) b];
+        const bool floating = detached.test ((size_t) b);
+        const auto letter = juce::String::charToString ('A' + b);
+        button.setButtonText (letter + (floating ? " ^" : ""));
+        button.setTitle ((floating ? "Bring floating Bank " : "Show or hide Bank ") + letter);
+        button.setTooltip (button.getTitle());
+        button.setToggleState (showsBank (b) || floating, juce::dontSendNotification);
+        grids[(size_t) b]->setVisible (showsBank (b));
+        if (showsBank (b))
+            grids[(size_t) b]->refresh();
+    }
+    resized();
+    repaint();
+}
+
+void PadBanks::paint (juce::Graphics& g)
+{
+    if (visibleBankCount() == 0)
+    {
+        g.setColour (textMid);
+        g.setFont (font (textSmall));
+        g.drawText ("Use A-D to show a bank or bring its floating window forward.",
+                    getLocalBounds().withTrimmedTop (32), juce::Justification::centred);
+    }
+}
+
+int PadBanks::columnsForWidth (int width, int banks) const
+{
+    const int maxCols = layout.getSelectedId() == (int) Layout::AllBanks ? kNumBanks : 2;
+    return juce::jlimit (1, juce::jmin (banks, maxCols), (width + bankSpacing) / (minBankWidth + bankSpacing));
+}
+
+int PadBanks::minimumHeightForWidth (int width) const
+{
+    const int banks = visibleBankCount();
+    if (banks == 0)
+        return bankNavigationHeight + 44;
+    const int cols = columnsForWidth (width, banks);
+    const int rows = (banks + cols - 1) / cols;
+    return bankNavigationHeight + rows * minBankHeight + (rows - 1) * bankSpacing;
+}
+
+void PadBanks::resized()
+{
+    auto area = getLocalBounds();
+    auto nav = area.removeFromTop (bankNavigationHeight);
+    layout.setBounds (nav.removeFromLeft (112).reduced (2, 2));
+    for (auto& button : bankButtons)
+        button.setBounds (nav.removeFromLeft (36).reduced (1, 2));
+
+    const int count = visibleBankCount();
+    if (count == 0)
+        return;
+
+    const int cols = columnsForWidth (area.getWidth(), count);
+    const int rows = (count + cols - 1) / cols;
+    const int bankHeight = juce::jmax (0, (area.getHeight() - bankSpacing * (rows - 1)) / rows);
+    const int bankWidth = juce::jmin (cols == 1 ? 620 : 760,
+                                      juce::jmax (0, (area.getWidth() - bankSpacing * (cols - 1)) / cols));
+    int position = 0;
+    for (int b = 0; b < kNumBanks; ++b)
+        if (showsBank (b))
+        {
+            grids[(size_t) b]->setBounds (area.getX() + (position % cols) * (bankWidth + bankSpacing),
+                                         area.getY() + (position / cols) * (bankHeight + bankSpacing),
+                                         bankWidth, bankHeight);
+            ++position;
+        }
+}
+
+int PadBanks::padAtScreen (juce::Point<int> screen) const
+{
+    for (const auto& grid : grids)
+        if (const int pad = grid->padAtScreen (screen); pad >= 0)
+            return pad;
+    return -1;
+}
+
+void PadBanks::setDropTarget (int pad)
+{
+    for (auto& grid : grids)
+        grid->setDropTarget (pad);
+}
+
+void PadBanks::updateLevels (const std::array<float, kNumPads>& targets)
+{
+    for (auto& grid : grids)
+        grid->updateLevels (targets);
 }
 } // namespace ui

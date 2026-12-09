@@ -4,6 +4,11 @@ using namespace chop;
 
 namespace
 {
+constexpr int minimumEditorWidth = 1040;
+constexpr int minimumWaveformHeight = 156;
+// Maximum space used by the margins, transport, analysis, waveform toolbar and overview.
+constexpr int editorHeaderAndOverview = ui::TransportBar::barHeight + 196;
+
 // Drops can carry several items (some hosts add companion files); the first audio file wins. Text
 // drags come from anywhere (a web page, a chat), and the check runs while the drag only hovers, so
 // their paths get the same guard as project paths before anything is checked on disk: a hovering
@@ -27,7 +32,164 @@ juce::File firstAudioFile (const juce::StringArray& items, bool fromText)
     }
     return {};
 }
+
+bool focusIsEditingText()
+{
+    for (auto* c = juce::Component::getCurrentlyFocusedComponent(); c != nullptr; c = c->getParentComponent())
+    {
+        if (dynamic_cast<juce::TextEditor*> (c) != nullptr)
+            return true;
+        if (const auto* label = dynamic_cast<juce::Label*> (c); label != nullptr && label->isBeingEdited())
+            return true;
+    }
+    return false;
+}
+
+bool repitchKeyDown()
+{
+    return juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::numberPadMultiply)
+        || juce::KeyPress::isKeyCurrentlyDown ('*');
+}
+
+juce::PropertiesFile::Options uiPreferences (const juce::String& name)
+{
+    juce::PropertiesFile::Options options;
+    options.applicationName = name;
+    options.folderName = "ChimChops";
+    options.filenameSuffix = ".settings";
+    options.osxLibrarySubFolder = "Application Support";
+    return options;
+}
+
+juce::PropertiesFile::Options bankPreferences (int bank)
+{
+    return uiPreferences ("Bank " + juce::String::charToString ('A' + bank));
+}
 } // namespace
+
+class FlayrChopEditor::FloatingBank final : public juce::DocumentWindow
+{
+public:
+    FloatingBank (FlayrChopEditor& editor, int bank)
+        : DocumentWindow ("ChimiChop - Bank " + juce::String::charToString ('A' + bank),
+                          ui::bg, closeButton),
+          grid (editor.proc, bank), owner (editor), bankIndex (bank)
+    {
+        setUsingNativeTitleBar (false);
+        setTitleBarHeight (26);
+        setTitleBarTextCentred (false);
+        setLookAndFeel (&owner.lnf);
+        setContentNonOwned (&grid, false);
+        setResizable (true, true);
+        setResizeLimits (300, 265, 1000, 920);
+        setWantsKeyboardFocus (true);
+
+        auto& top = grid.headerAction();
+        top.setButtonText ("Always on Top");
+        top.setClickingTogglesState (true);
+        top.onClick = [this] {
+            setAlwaysOnTop (grid.headerAction().getToggleState());
+            updatePin();
+            savePreferences();
+        };
+        grid.visibilityAction().setButtonText ("Reattach");
+        grid.visibilityAction().setTitle ("Reattach " + grid.getTitle() + " to the main workspace");
+        grid.visibilityAction().onClick = [this] { closeButtonPressed(); };
+        grid.onChanged = [&editor] { editor.refreshAll(); };
+        grid.findDropTarget = [&editor] (auto point) { return editor.padAtScreen (point); };
+        grid.onHoverPad = [&editor] (int pad) { editor.highlightDropTarget (pad); };
+        grid.onDragOut = [&editor] (const auto& e) { editor.exportDrag (e); };
+
+        juce::PropertiesFile preferences (bankPreferences (bank));
+        const auto saved = juce::Rectangle<int>::fromString (preferences.getValue ("bounds"));
+        if (saved.getWidth() >= 300 && saved.getWidth() <= 1000 && saved.getHeight() >= 265 && saved.getHeight() <= 920
+            && hasVisibleTitle (saved))
+            setBounds (saved);
+        else
+            positionNearEditor();
+
+        const bool onTop = preferences.getBoolValue ("alwaysOnTop");
+        setAlwaysOnTop (onTop);
+        updatePin();
+    }
+
+    ~FloatingBank() override
+    {
+        savePreferences();
+        clearContentComponent();
+        setLookAndFeel (nullptr);
+    }
+
+    void showBank()
+    {
+        if (! hasVisibleTitle (getBounds()))
+            positionNearEditor();
+        setVisible (true);
+        toFront (true);
+        grid.refresh();
+    }
+
+    void closeButtonPressed() override
+    {
+        savePreferences();
+        setVisible (false);
+        owner.reattachBank (bankIndex);
+    }
+
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        return owner.keyPressed (key) || DocumentWindow::keyPressed (key);
+    }
+
+    bool keyStateChanged (bool isKeyDown) override
+    {
+        return owner.keyStateChanged (isKeyDown) || DocumentWindow::keyStateChanged (isKeyDown);
+    }
+
+    ui::PadGrid grid;
+
+private:
+    void positionNearEditor()
+    {
+        centreAroundComponent (&owner, 394, 342);
+        const auto offset = getBounds().translated (32 * bankIndex, 32 * bankIndex);
+        if (hasVisibleTitle (offset))
+            setBounds (offset);
+    }
+
+    void updatePin()
+    {
+        auto& pin = grid.headerAction();
+        pin.setToggleState (isAlwaysOnTop(), juce::dontSendNotification);
+        pin.setTooltip (isAlwaysOnTop() ? "Always on Top: On" : "Always on Top: Off");
+        pin.setDescription (pin.getTooltip());
+    }
+
+    static bool hasVisibleTitle (juce::Rectangle<int> bounds)
+    {
+        for (const auto& display : juce::Desktop::getInstance().getDisplays().displays)
+        {
+            const auto visible = display.userBounds.getIntersection (bounds.withHeight (30).toFloat());
+            if (visible.getWidth() >= 160 && visible.getHeight() >= 24)
+                return true;
+        }
+        return false;
+    }
+
+    void savePreferences() const
+    {
+        if (! hasVisibleTitle (getBounds()))
+            return;
+        juce::PropertiesFile preferences (bankPreferences (bankIndex));
+        preferences.setValue ("bounds", getBounds().toString());
+        preferences.setValue ("alwaysOnTop", isAlwaysOnTop());
+        preferences.saveIfNeeded();
+    }
+
+    FlayrChopEditor& owner;
+    const int bankIndex;
+    juce::TooltipWindow tooltips { this };
+};
 
 //==============================================================================
 FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEditor (owner), proc (owner)
@@ -49,10 +211,13 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     wave.onViewChanged = [this] { overview.invalidateBase(); };
     wave.onSelectionChanged = [this] { refreshAll(); };
 
-    addAndMakeVisible (pads);
     pads.onChanged = [this] { refreshAll(); };
+    pads.onOpenBank = [this] (int bank) { openFloatingBank (bank); };
     pads.onDragOut = [this] (const juce::MouseEvent& e) { exportDrag (e); };
+    pads.findDropTarget = wave.findDropTarget = [this] (auto point) { return padAtScreen (point); };
+    pads.onHoverPad = wave.onHoverPad = [this] (int pad) { highlightDropTarget (pad); };
 
+    inspector.onAssignRange = [this] (int pad) { wave.assignRange (pad); };
     inspector.onChanged = [this] { refreshAll(); };
     global.onChanged = [this] { refreshAll(); };
     global.onRunChop = [this] { runChop(); };
@@ -99,9 +264,12 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
 
     lnf.setTheme (proc.theme);
 
+    heldNotes.fill (-1);
+    juce::PropertiesFile preferences (uiPreferences ("Pad Workspace"));
+    pads.restorePreferences (preferences.getIntValue ("layout", (int) ui::PadBanks::Layout::TwoBanks),
+                             preferences.getIntValue ("banks", 0b0011));
     proc.addChangeListener (this);
     setResizable (true, true);
-    setResizeLimits (1000, 700, 2000, 1400);
     setWantsKeyboardFocus (true); // pads on the computer keyboard, space to play, arrows to nudge
     setSize (1240, 860);
     refreshAll();
@@ -111,17 +279,74 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
 
 FlayrChopEditor::~FlayrChopEditor()
 {
+    stopTimer();
     proc.removeChangeListener (this);
+    for (auto& bank : floatingBanks)
+        bank.reset();
+    juce::PropertiesFile preferences (uiPreferences ("Pad Workspace"));
+    preferences.setValue ("layout", pads.getLayoutPreference());
+    preferences.setValue ("banks", pads.getVisibilityPreference());
+    preferences.saveIfNeeded();
+    for (int note : heldNotes)
+        if (note >= 0)
+            proc.triggerFromUI (note, false);
     setLookAndFeel (nullptr);
 }
 
 //==============================================================================
+void FlayrChopEditor::openFloatingBank (int bank)
+{
+    auto& window = floatingBanks[(size_t) bank];
+    if (window == nullptr)
+        window = std::make_unique<FloatingBank> (*this, bank);
+    if (! window->isVisible())
+        pads.setDetached (bank, true);
+    window->showBank();
+}
+
+void FlayrChopEditor::reattachBank (int bank)
+{
+    pads.setDetached (bank, false);
+    // A native close handler or a button inside the window is still on the stack.
+    juce::MessageManager::callAsync ([editor = juce::Component::SafePointer<FlayrChopEditor> (this), bank] {
+        if (editor == nullptr)
+            return;
+        auto& window = editor->floatingBanks[(size_t) bank];
+        if (window != nullptr && ! window->isVisible())
+            window.reset();
+    });
+}
+
+int FlayrChopEditor::padAtScreen (juce::Point<int> point) const
+{
+    auto* target = juce::Desktop::getInstance().findComponentAt (point);
+    for (const auto& window : floatingBanks)
+        if (window != nullptr && window->isVisible()
+            && (target == window.get() || window->isParentOf (target)))
+            return window->grid.padAtScreen (point);
+    if (appearanceOpen && appearance.getScreenBounds().contains (point))
+        return -1;
+    return pads.padAtScreen (point);
+}
+
+void FlayrChopEditor::highlightDropTarget (int pad)
+{
+    pads.setDropTarget (pad);
+    for (const auto& bank : floatingBanks)
+        if (bank != nullptr)
+            bank->grid.setDropTarget (pad);
+}
+
 void FlayrChopEditor::refreshAll()
 {
     transport.refresh();
     analysis.refresh();
     stems.refresh();
     pads.refresh();
+    for (const auto& bank : floatingBanks)
+        if (bank != nullptr && bank->isShowing())
+            bank->grid.refresh();
+    inspector.setRangeAvailable (wave.hasRange());
     inspector.refresh();
     global.refresh();
 
@@ -147,12 +372,8 @@ void FlayrChopEditor::refreshAll()
     waveTools.setViewButtons (canShowStems, wave.isStemView());
     waveTools.setSnap (proc.snapUI);
     overview.setVisible (proc.hasSample()); // no hollow navigation strip before a track exists
-    if (layoutHasSample != proc.hasSample())
-    {
-        layoutHasSample = proc.hasSample();
-        resized();
-    }
     workspace.refresh();
+    resized();
 
     wave.invalidateBase();
     overview.invalidateBase();
@@ -164,6 +385,9 @@ void FlayrChopEditor::applyTheme()
     lastThemeVersion = proc.theme.version();
     lnf.setTheme (proc.theme);
     sendLookAndFeelChange();
+    for (const auto& bank : floatingBanks)
+        if (bank != nullptr)
+            bank->sendLookAndFeelChange();
     appearance.refreshFromTheme();
     stems.refresh(); // fader and channel colours come from the theme
     wave.invalidateBase();
@@ -184,6 +408,12 @@ void FlayrChopEditor::setAppearanceOpen (bool shouldBeOpen)
 
 void FlayrChopEditor::timerCallback()
 {
+    releasePadKeys();
+    if (! juce::KeyPress::isKeyCurrentlyDown ('R'))
+        reverseKeyHeld = false;
+    if (! repitchKeyDown())
+        repitchKeyHeld = false;
+
     // Pad glow follows the voices.
     std::array<float, kNumPads> levels {};
     std::vector<std::pair<int, double>> voices;
@@ -192,10 +422,13 @@ void FlayrChopEditor::timerCallback()
     {
         const int p = v.pad.load();
         voices.push_back ({ p, v.sourceSec.load() });
-        if (p >= 0)
+        if (juce::isPositiveAndBelow (p, kNumPads))
             levels[(size_t) p] = juce::jmax (levels[(size_t) p], v.level.load());
     }
     pads.updateLevels (levels);
+    for (const auto& bank : floatingBanks)
+        if (bank != nullptr)
+            bank->grid.updateLevels (levels);
 
     // Only the moving columns of the waveform and overview are repainted.
     const double playhead = proc.hasSample() ? proc.getPlayhead() : -1.0;
@@ -231,7 +464,10 @@ void FlayrChopEditor::timerCallback()
         lastStemCount = proc.numStems();
         lastBusy = proc.getBusy();
         if (sampleChanged)
+        {
             wave.viewLen = 0.0;
+            wave.clearRange();
+        }
         refreshAll();
     }
 }
@@ -239,11 +475,7 @@ void FlayrChopEditor::timerCallback()
 //==============================================================================
 void FlayrChopEditor::paint (juce::Graphics& g)
 {
-    g.setGradientFill (juce::ColourGradient (ui::bg, 0.0f, 0.0f, ui::bgDeep, 0.0f, (float) getHeight(), false));
-    g.fillAll();
-
-    // The workspace and the pad browser each paint their own surface; nothing else competes with
-    // the waveform for attention here.
+    g.fillAll (ui::bg);
 }
 
 void FlayrChopEditor::paintOverChildren (juce::Graphics& g)
@@ -259,61 +491,57 @@ void FlayrChopEditor::paintOverChildren (juce::Graphics& g)
     g.drawText ("Drop to load", getLocalBounds(), juce::Justification::centred);
 }
 
-void FlayrChopEditor::setCompactLayout (bool shouldBeCompact)
-{
-    if (compact == shouldBeCompact)
-        return;
-    compact = shouldBeCompact;
-    transport.setCompact (compact);
-    // Compact only tightens the header: every workspace section stays reachable.
-}
-
 void FlayrChopEditor::resized()
 {
-    setCompactLayout (getWidth() < 1120 || getHeight() < 720);
+    // Size the constraint against the narrowest supported layout so it remains valid during a drag.
+    const int workspaceMinimum = workspace.minimumHeightForWidth (minimumEditorWidth - 28);
+    const int minimumHeight = editorHeaderAndOverview + minimumWaveformHeight + workspaceMinimum;
+    if (minimumHeight != lastMinimumHeight)
+    {
+        // Applying the constraint may call resized() again when changing to a taller layout.
+        lastMinimumHeight = minimumHeight;
+        setResizeLimits (minimumEditorWidth, minimumHeight, 2000, 1400);
+    }
+
+    const bool compact = getWidth() < 1120 || getHeight() < 720;
 
     auto r = getLocalBounds().reduced (compact ? 10 : 14);
 
     // Header: identity and source on the left, transport in the middle, actions on the right.
-    transport.setBounds (r.removeFromTop (compact ? 58 : 68));
+    transport.setBounds (r.removeFromTop (ui::TransportBar::barHeight));
     r.removeFromTop (compact ? 8 : 10);
 
     // Musical context, in its own readable band.
     analysis.setBounds (r.removeFromTop (compact ? 62 : 70));
     r.removeFromTop (compact ? 8 : 10);
 
-    // The lower workspace takes a deliberate share of the height; the waveform gets the rest.
-    const int lowerH = juce::jlimit (compact ? 244 : 264, 420, (int) (r.getHeight() * 0.48f));
-    auto lower = r.removeFromBottom (lowerH);
-    r.removeFromBottom (compact ? 8 : 10);
+    const int workspaceGap = compact ? 8 : 10;
+    const int toolsHeight = compact ? 30 : 34;
+    const int toolsGap = compact ? 4 : 6;
+    const int overviewHeight = proc.hasSample() ? (compact ? 20 : 24) : 0;
+    const int waveMinimum = minimumWaveformHeight + workspaceGap + toolsHeight + toolsGap
+                            + (overviewHeight > 0 ? overviewHeight + 4 : 0);
+    const int preferredLower = juce::jmin (422, r.getHeight() * 45 / 100, r.getHeight() - waveMinimum);
+    const int lowerHeight = juce::jmax (workspace.minimumHeightForWidth (r.getWidth()), preferredLower);
+    const auto lower = r.removeFromBottom (lowerHeight);
+    r.removeFromBottom (workspaceGap);
 
-    // Waveform: grouped toolbar, canvas, then the slim overview under it.
-    toolbarArea = r.removeFromTop (compact ? 30 : 34);
-    waveTools.setBounds (toolbarArea);
-    r.removeFromTop (compact ? 4 : 6);
+    waveTools.setBounds (r.removeFromTop (toolsHeight));
+    r.removeFromTop (toolsGap);
 
     // No navigation strip is reserved before a track exists, so the empty canvas keeps its height.
     if (proc.hasSample())
     {
-        overviewArea = r.removeFromBottom (compact ? 20 : 24);
+        overviewArea = r.removeFromBottom (overviewHeight);
         r.removeFromBottom (4);
     }
     else
     {
         overviewArea = {};
     }
-    waveArea = r;
-    wave.setBounds (waveArea);
+    wave.setBounds (r);
     overview.setBounds (overviewArea);
-
-    // Pad browser on the left, the contextual workspace on the right: one editor surface instead
-    // of three permanent columns.
-    const int padW = juce::jlimit (340, 560, (int) (lower.getWidth() * 0.47f));
-    padsArea = lower.removeFromLeft (padW);
-    pads.setBounds (padsArea);
-    lower.removeFromLeft (compact ? 8 : 10);
-    workspaceArea = lower;
-    workspace.setBounds (workspaceArea);
+    workspace.setBounds (lower);
 
     // The appearance popover floats under the cog, inside the window at every size.
     if (appearanceOpen)
@@ -393,8 +621,28 @@ void FlayrChopEditor::runChop()
     refreshAll();
 }
 
+bool FlayrChopEditor::handleReverseKey (const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+    if (juce::CharacterFunctions::toLowerCase (key.getTextCharacter()) != 'r'
+        || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown() || focusIsEditingText())
+        return false;
+    if (reverseKeyHeld)
+        return true;
+    if (! proc.reverseSlices (proc.getSelection()))
+        return false;
+
+    reverseKeyHeld = juce::KeyPress::isKeyCurrentlyDown ('R');
+    refreshAll();
+    return true;
+}
+
 bool FlayrChopEditor::keyPressed (const juce::KeyPress& k)
 {
+    if (focusIsEditingText())
+        return false;
+    if (handleReverseKey (k))
+        return true;
     if (k == juce::KeyPress::escapeKey && appearanceOpen)
     {
         setAppearanceOpen (false);
@@ -404,6 +652,47 @@ bool FlayrChopEditor::keyPressed (const juce::KeyPress& k)
     {
         togglePlay();
         return true;
+    }
+    const auto mods = k.getModifiers();
+    const int code = k.getKeyCode();
+    if (! mods.isCommandDown() && ! mods.isCtrlDown() && ! mods.isAltDown())
+    {
+        // JUCE reports keypad operators as ordinary characters on Windows and X11.
+        const auto character = k.getTextCharacter();
+        const bool faster = code == juce::KeyPress::numberPadAdd || character == '+' || code == '+';
+        const bool slower = code == juce::KeyPress::numberPadSubtract || character == '-' || code == '-';
+        if (faster || slower)
+        {
+            if (proc.scaleSliceSpeed (proc.getSelection(), faster ? 2.0 : 0.5))
+            {
+                refreshAll();
+                return true;
+            }
+            return false;
+        }
+        if (code == juce::KeyPress::numberPadMultiply || character == '*' || code == '*')
+        {
+            if (repitchKeyHeld)
+                return true;
+            if (proc.toggleSliceRepitch (proc.getSelection()))
+            {
+                repitchKeyHeld = repitchKeyDown();
+                refreshAll();
+                return true;
+            }
+            return false;
+        }
+    }
+    if ((code == juce::KeyPress::pageUpKey || k.getKeyCode() == juce::KeyPress::pageDownKey)
+        && ! mods.isCommandDown() && ! mods.isCtrlDown() && ! mods.isAltDown())
+    {
+        const int step = mods.isShiftDown() ? 12 : 1;
+        if (proc.transposeSlices (proc.getSelection(), k.getKeyCode() == juce::KeyPress::pageUpKey ? step : -step))
+        {
+            refreshAll();
+            return true;
+        }
+        return false;
     }
     if (k.getKeyCode() == juce::KeyPress::leftKey || k.getKeyCode() == juce::KeyPress::rightKey)
     {
@@ -450,31 +739,48 @@ bool FlayrChopEditor::keyPressed (const juce::KeyPress& k)
     return false;
 }
 
-bool FlayrChopEditor::keyStateChanged (bool)
+void FlayrChopEditor::releasePadKeys()
 {
+    for (int i = 0; i < kPadsPerBank; ++i)
+        if (heldKeys.test ((size_t) i)
+            && ! juce::KeyPress::isKeyCurrentlyDown (juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) ui::padKeyChar (i))))
+        {
+            if (const int note = std::exchange (heldNotes[(size_t) i], -1); note >= 0)
+                proc.triggerFromUI (note, false);
+            heldKeys.reset ((size_t) i);
+        }
+}
+
+bool FlayrChopEditor::keyStateChanged (bool isKeyDown)
+{
+    releasePadKeys();
+    if (! juce::KeyPress::isKeyCurrentlyDown ('R'))
+        reverseKeyHeld = false;
+    if (! repitchKeyDown())
+        repitchKeyHeld = false;
+    if (! isKeyDown || focusIsEditingText() || juce::ModifierKeys::getCurrentModifiers().isAnyModifierKeyDown())
+        return false;
+
     bool used = false;
     for (int i = 0; i < kPadsPerBank; ++i)
     {
-        const bool down = juce::KeyPress::isKeyCurrentlyDown ((int) ui::padKeyChar (i))
-                          || juce::KeyPress::isKeyCurrentlyDown ((int) juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) ui::padKeyChar (i)));
-        if (down == keyHeld[(size_t) i])
+        const auto key = juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) ui::padKeyChar (i));
+        if (heldKeys.test ((size_t) i) || ! juce::KeyPress::isKeyCurrentlyDown (key))
             continue;
-        keyHeld[(size_t) i] = down;
+
         used = true;
+        heldKeys.set ((size_t) i);
         const int pad = proc.bank * kPadsPerBank + i;
         const bool keysMode = proc.apvts.getRawParameterValue ("keys")->load() > 0.5f;
-        if (down)
+        proc.select (pad, false);
+        if (keysMode || proc.getPad (pad).hasCue())
         {
-            if (! keysMode && ! proc.getPad (pad).hasCue())
-            {
-                proc.setCueAtPlayhead (pad); // empty pad: drop a cue at the playhead
-                refreshAll();
-                continue;
-            }
-            proc.select (pad, false);
-            refreshAll();
+            const int note = keysMode ? kKeysRootNote + i - 7 : proc.getPadNote (pad);
+            heldNotes[(size_t) i] = note;
+            if (note >= 0)
+                proc.triggerFromUI (note, true);
         }
-        proc.triggerFromUI (keysMode ? kKeysRootNote + i - 7 : proc.getPadNote (pad), down);
+        refreshAll();
     }
     return used;
 }

@@ -14,6 +14,11 @@ constexpr int kMeterWidth = 52;
 constexpr int kChannelMinWidth = 160;
 constexpr int kStripButtonWidth = 22;
 
+int channelColumns (int n, int width)
+{
+    return juce::jlimit (1, n, juce::jmax (1, (width - 24) / kChannelMinWidth));
+}
+
 juce::String dbText (float percent)
 {
     if (percent <= 0.01f)
@@ -23,7 +28,7 @@ juce::String dbText (float percent)
 }
 } // namespace
 
-StemMixer::StemMixer (FlayrChopProcessor& p) : proc (p)
+StemMixer::StemMixer (FlayrChopProcessor& p, bool docked) : proc (p), compact (docked)
 {
     addAndMakeVisible (separateBtn);
     separateBtn.onClick = [this] {
@@ -116,6 +121,9 @@ void StemMixer::refresh()
         {
             attachStrip (i);
             const auto c = proc.theme.stemColour (names[i], i);
+            st.level.setTitle (names[i] + " level");
+            st.mute.setTitle ("Mute " + names[i]);
+            st.solo.setTitle ("Solo " + names[i]);
             st.level.setColour (juce::Slider::trackColourId, c);
             st.level.getProperties().set ("colour", (juce::int64) c.getARGB());
             st.mute.getProperties().set ("colour", (juce::int64) c.getARGB());
@@ -141,24 +149,23 @@ void StemMixer::refresh()
     removeBtn.setEnabled (hasStems && idle);
     separateBtn.setVisible (! hasStems && proc.getBusy() != FlayrChopProcessor::Busy::Separating);
     separateBtn.setEnabled (proc.hasSample() && idle);
-    expandBtn.setVisible (hasStems);
+    expandBtn.setVisible (hasStems && ! compact);
     expandBtn.setButtonText (expanded ? "LESS" : "MORE");
 
     resized();
     repaint();
 }
 
-int StemMixer::preferredHeight (bool compact) const
+int StemMixer::preferredHeight (int width) const
 {
     const int n = juce::jmin (proc.numStems(), (int) kMaxStems);
     if (n == 0)
         return compact ? 34 : 42;
 
-    const int rowH = expanded ? 108 : (compact ? 72 : 80);
-    const int width = juce::jmax (kChannelMinWidth, getWidth() > 0 ? getWidth() - 24 : 900);
-    const int cols = juce::jlimit (1, n, width / kChannelMinWidth);
+    const int rowHeight = expanded ? 108 : (compact ? 68 : 86);
+    const int cols = channelColumns (n, width);
     const int rows = (n + cols - 1) / cols;
-    return 6 + kHeaderHeight + rows * rowH + 4;
+    return 12 + kHeaderHeight + rows * rowHeight;
 }
 
 int StemMixer::channelAt (juce::Point<float> p) const
@@ -210,7 +217,7 @@ void StemMixer::resized()
         return;
     }
 
-    const int cols = juce::jlimit (1, n, juce::jmax (1, bodyArea.getWidth() / kChannelMinWidth));
+    const int cols = channelColumns (n, getWidth());
     const int rows = (n + cols - 1) / cols;
     const int cellW = bodyArea.getWidth() / cols;
     const int cellH = bodyArea.getHeight() / rows;
@@ -282,10 +289,9 @@ void StemMixer::paintChannel (juce::Graphics& g, int index)
         g.fillRoundedRectangle (r, 3.0f);
 
         const auto* src = proc.getSource();
-        const auto& env = src != nullptr && index < (int) src->stemEnvelopes.size()
-                              ? src->stemEnvelopes[(size_t) index]
-                              : chop::Envelope {};
-        const int nb = (int) env.mx.size();
+        const auto* env = src != nullptr && index < (int) src->stemEnvelopes.size()
+                              ? &src->stemEnvelopes[(size_t) index] : nullptr;
+        const int nb = env != nullptr ? (int) env->mx.size() : 0;
         if (nb > 0 && r.getWidth() > 1.0f)
         {
             const auto* sample = proc.getSample();
@@ -298,8 +304,8 @@ void StemMixer::paintChannel (juce::Graphics& g, int index)
                 float mn = 0.0f, mx = 0.0f;
                 for (int k = b0; k < b1; ++k)
                 {
-                    mn = juce::jmin (mn, env.mn[(size_t) k]);
-                    mx = juce::jmax (mx, env.mx[(size_t) k]);
+                    mn = juce::jmin (mn, env->mn[(size_t) k]);
+                    mx = juce::jmax (mx, env->mx[(size_t) k]);
                 }
                 const float t = (float) x / juce::jmax (1.0f, r.getWidth() - 1.0f);
                 auto c = base.interpolatedWith (theme.waveformAt (t), 0.25f);

@@ -2,6 +2,7 @@
 
 #include "Theme.h"
 #include "PluginProcessor.h"
+#include "PadGrid.h"
 #include "PadInspector.h"
 #include "GlobalPanel.h"
 #include "StemMixer.h"
@@ -16,7 +17,7 @@ class WorkspacePanel : public juce::Component
 public:
     enum class Tab { Pad, Global, Stems };
 
-    WorkspacePanel (FlayrChopProcessor&, PadInspector&, GlobalPanel&, StemMixer&);
+    WorkspacePanel (FlayrChopProcessor&, PadBanks&, PadInspector&, GlobalPanel&, StemMixer&);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -24,6 +25,7 @@ public:
     void setTab (Tab);
     Tab getTab() const noexcept { return tab; }
     void refresh(); // tab labels (stem count) and the active section
+    int minimumHeightForWidth (int width) const;
 
     std::function<void()> onTabChanged;
 
@@ -31,12 +33,12 @@ private:
     void applyVisibility();
 
     FlayrChopProcessor& proc;
+    PadBanks& banks;
     PadInspector& pad;
     GlobalPanel& global;
     StemMixer& stems;
+    StemMixer dock;
     std::array<juce::TextButton, 3> tabs;
-    // At small heights the contextual sections scroll instead of clipping their lower controls.
-    juce::Viewport padView, globalView, stemsView;
     Tab tab = Tab::Pad;
     juce::Rectangle<int> tabArea, contentArea;
 

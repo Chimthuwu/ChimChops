@@ -112,6 +112,6 @@ foreach(_name sample_load state_restore stem_cache)
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1
         FLAYR_CHOP_FIXTURES="${CMAKE_CURRENT_LIST_DIR}/../tests/fixtures")
     target_link_libraries(${_t} PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
-        signalsmith-stretch flayr_chop_stems_fuzz)
+        signalsmith-stretch ChimChopsAssets flayr_chop_stems_fuzz)
     _flayr_chop_fuzz_setup(${_t})
 endforeach()

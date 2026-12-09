@@ -12,7 +12,7 @@ namespace ui
 class StemMixer : public juce::Component
 {
 public:
-    explicit StemMixer (FlayrChopProcessor&);
+    explicit StemMixer (FlayrChopProcessor&, bool docked = false);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -22,7 +22,7 @@ public:
     void refresh();
 
     // The editor sizes the mixer from this, so the waveform keeps as much height as possible.
-    int preferredHeight (bool compact) const;
+    int preferredHeight (int width) const;
     bool isExpanded() const { return expanded; }
 
     std::function<void()> onHeightChanged;
@@ -44,6 +44,7 @@ private:
     void paintChannel (juce::Graphics&, int index);
 
     FlayrChopProcessor& proc;
+    const bool compact;
     juce::TextButton separateBtn { "SEPARATE STEMS" }, removeBtn { "REMOVE" }, expandBtn { "MORE" };
     std::array<Strip, chop::kMaxStems> strips;
     bool expanded = false;

@@ -6,7 +6,7 @@
 namespace ui
 {
 // Contextual editor for the selected pad(s). Essential sound controls come first; playback mode,
-// choke, reverse and stem masks live in a collapsible secondary group. When several pads with
+// choke and stem masks live in a collapsible secondary group. When several pads with
 // different values are selected, each affected control says MIXED instead of showing one pad's value.
 class PadInspector : public juce::Component
 {
@@ -20,6 +20,9 @@ public:
     void setAdvancedOpen (bool shouldBeOpen);
     bool isAdvancedOpen() const { return advancedOpen; }
 
+    static int minimumHeightForWidth (int width);
+    void setRangeAvailable (bool available);
+    std::function<void (int)> onAssignRange;
     std::function<void()> onChanged; // an edit landed; the editor refreshes the rest of the UI
 
 private:
@@ -42,6 +45,7 @@ private:
 
     void setupKnob (Knob&, const juce::String& name);
     void layoutKnobs (juce::Rectangle<int>);
+    void updateContext();
     void editPad (const std::function<void (chop::Pad&)>&, const juce::String& editName = "Pad settings");
     int primaryPad() const { return proc.selectedPad; }
     bool valueIsMixed (const std::function<float (const chop::Pad&)>&) const;
@@ -51,8 +55,9 @@ private:
     int lastStemCount = -1;
     bool updating = false;
     bool advancedOpen = true;
+    bool rangeAvailable = false, editingSlices = false;
 
-    juce::Label title, info, sectionCaption;
+    juce::Label title, info;
     juce::TextButton clearBtn { "CLEAR" }, favoriteBtn { "FAVORITE" }, noteBtn { "MIDI" };
     juce::TextButton advancedBtn { "MODE & STEMS" };
 
@@ -60,9 +65,10 @@ private:
 
     juce::Label playbackCaption;
     juce::ComboBox padMode, padChoke;
-    juce::TextButton padReverse { "REVERSE" };
+    juce::TextButton padReverse { "Reverse" }, speedMode { "Stretch" };
+    juce::TextButton createSlice { "Create Slice at Playhead" }, assignRange { "Assign Waveform Range" };
     std::array<juce::TextButton, chop::kMaxStems> padStems;
 
-    juce::Rectangle<int> essentialArea, secondaryArea;
+    juce::Rectangle<int> secondaryArea;
 };
 } // namespace ui

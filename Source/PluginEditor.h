@@ -67,7 +67,14 @@ private:
     void applyTheme();
     static juce::File slicesFolder();
     void loadDropped (const juce::File&);
-    void setCompactLayout (bool);
+    void openFloatingBank (int);
+    void reattachBank (int);
+    int padAtScreen (juce::Point<int>) const;
+    void highlightDropTarget (int);
+    bool handleReverseKey (const juce::KeyPress&);
+    void releasePadKeys();
+
+    class FloatingBank;
 
     FlayrChopProcessor& proc;
     ui::LookAndFeel lnf;
@@ -80,25 +87,28 @@ private:
 
     ui::Waveform wave { proc };
     ui::Overview overview { proc, wave };
-    ui::PadGrid pads { proc };
+    ui::PadBanks pads { proc };
     ui::WaveformToolbar waveTools { proc };
     // Declared after the three sections it hosts, so they outlive it.
-    ui::WorkspacePanel workspace { proc, inspector, global, stems };
+    ui::WorkspacePanel workspace { proc, pads, inspector, global, stems };
     ui::AppearancePanel appearance { proc };
+    juce::TooltipWindow tooltips { this };
 
-    std::array<bool, 16> keyHeld {};
+    std::array<std::unique_ptr<FloatingBank>, chop::kNumBanks> floatingBanks;
+    std::array<int, chop::kPadsPerBank> heldNotes;
+    std::bitset<chop::kPadsPerBank> heldKeys;
+    bool reverseKeyHeld = false, repitchKeyHeld = false;
     std::unique_ptr<juce::FileChooser> chooser;
 
     bool fileHover = false;
-    bool compact = false;
-    bool layoutHasSample = false;
+    int lastMinimumHeight = 0;
     bool appearanceOpen = false;
     int lastThemeVersion = -1;
     FlayrChopProcessor::Busy lastBusy = FlayrChopProcessor::Busy::None;
     const void* lastSample = nullptr;
     int lastStemCount = 0;
 
-    juce::Rectangle<int> toolbarArea, waveArea, overviewArea, padsArea, workspaceArea;
+    juce::Rectangle<int> overviewArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlayrChopEditor)
 };

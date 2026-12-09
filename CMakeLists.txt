@@ -96,7 +96,7 @@ juce_add_plugin(FlayrChop
     BUNDLE_ID com.flayrlabs.flayrchop
     PLUGIN_MANUFACTURER_CODE Flyr
     PLUGIN_CODE FChp
-    PRODUCT_NAME "ChimChops"
+    PRODUCT_NAME "ChimiChop"
     DESCRIPTION "Sample chopper with stems and HQ Stretch"
     FORMATS ${FLAYR_CHOP_FORMATS}
     LV2URI "https://github.com/FlayrLabs/flayr-chop"
@@ -108,6 +108,12 @@ juce_add_plugin(FlayrChop
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD ${FLAYR_CHOP_COPY_AFTER_BUILD})
+
+juce_add_binary_data(ChimChopsAssets
+    HEADER_NAME ChimChopsAssets.h
+    NAMESPACE ChimChopsAssets
+    SOURCES assets/chimchops-logo.png)
+set_target_properties(ChimChopsAssets PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 
 set(FLAYR_CHOP_SOURCES
     Source/PluginProcessor.cpp
@@ -144,6 +150,7 @@ target_link_libraries(FlayrChop
         juce::juce_audio_utils
         juce::juce_cryptography
         signalsmith-stretch
+        ChimChopsAssets
         ${FLAYR_CHOP_STEMS_TARGET}
     PUBLIC
         juce::juce_recommended_config_flags
@@ -166,23 +173,23 @@ if(FLAYR_CHOP_BUILD_TESTS)
     target_sources(processor_state_test PRIVATE tests/processor_state_test.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(processor_state_test PRIVATE Source)
     target_compile_definitions(processor_state_test PRIVATE
-        JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(processor_state_test PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
-        signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})
+        signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
     add_test(NAME processor_state_test COMMAND processor_state_test)
 
     # Follow MIDI with the editor open, as a host sends notes (issue #7). It builds the editor and
-    # clicks a pad, so it runs where there is a window system (the macOS job).
-    if(APPLE)
+    # clicks a pad, so it runs in the desktop build jobs.
+    if(APPLE OR WIN32)
         juce_add_console_app(follow_midi_host_test PRODUCT_NAME "follow_midi_host_test")
         target_sources(follow_midi_host_test PRIVATE tests/follow_midi_host_test.cpp ${FLAYR_CHOP_SOURCES})
         target_include_directories(follow_midi_host_test PRIVATE Source)
         target_compile_definitions(follow_midi_host_test PRIVATE
-            JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+            JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
             JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(follow_midi_host_test PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
-            signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})
+            signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
         add_test(NAME follow_midi_host_test COMMAND follow_midi_host_test)
     endif()
 
@@ -191,11 +198,11 @@ if(FLAYR_CHOP_BUILD_TESTS)
     target_sources(hardening_test PRIVATE tests/hardening_test.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(hardening_test PRIVATE Source)
     target_compile_definitions(hardening_test PRIVATE
-        JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1
         FLAYR_CHOP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(hardening_test PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
-        signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})
+        signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
     add_test(NAME hardening_test COMMAND hardening_test)
 
     # The release script's checks of CI-built release files and of the draft after upload, against a
@@ -227,10 +234,10 @@ if(FLAYR_CHOP_BUILD_TESTS)
     target_sources(FlayrChopOpenTest PRIVATE tools/opentest.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(FlayrChopOpenTest PRIVATE Source)
     target_compile_definitions(FlayrChopOpenTest PRIVATE
-        JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(FlayrChopOpenTest PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
-        signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})
+        signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
 endif()
 
 if(FLAYR_CHOP_BUILD_FUZZERS)
@@ -243,10 +250,10 @@ if(FLAYR_CHOP_BUILD_TOOLS)
     target_sources(FlayrChopSnapshot PRIVATE tools/snapshot.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(FlayrChopSnapshot PRIVATE Source)
     target_compile_definitions(FlayrChopSnapshot PRIVATE
-        JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(FlayrChopSnapshot PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
-        signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})
+        signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
 
     # A tiny real-window host for checking the editor as a DAW shows it. tools/minihost.cpp uses
     # CoreGraphics window capture, so it is a macOS development tool only.

@@ -51,6 +51,7 @@ struct KeysSettings
 {
     int pad = -1;
     double startSec = 0.0, endSec = 0.0;
+    float keyShift = 0.0f, stretch = 0.0f;
     uint32_t mask = 0xffffffffu;
     std::array<float, kMaxStems> stemGain { 1, 1, 1, 1, 1, 1 };
     bool formant = false;
@@ -58,6 +59,7 @@ struct KeysSettings
     bool sameAs (const KeysSettings& o) const
     {
         return pad == o.pad && std::abs (startSec - o.startSec) < 1e-6 && std::abs (endSec - o.endSec) < 1e-6
+               && keyShift == o.keyShift && stretch == o.stretch
                && mask == o.mask && stemGain == o.stemGain && formant == o.formant;
     }
 };

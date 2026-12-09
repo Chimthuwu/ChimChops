@@ -495,7 +495,9 @@ bool Renderer::renderKeys (const KeysSettings& k, const Rendered& r, const Rende
     // goes through HQ Stretch once.
     const auto& src = *main.source;
     const bool stretched = r.stretched;
-    const double endSec = std::min (k.endSec, k.startSec + kMaxKeysSliceSec);
+    const double lengthFactor = 1.0 + k.stretch / 100.0;
+    // Keep the existing render budget even when a slow pad would produce a much longer slice.
+    const double endSec = std::min (k.endSec, k.startSec + kMaxKeysSliceSec / std::max (1.0, lengthFactor));
     const int a = std::clamp ((int) (k.startSec * src.sampleRate), 0, src.full->size());
     const int b = std::clamp ((int) (endSec * src.sampleRate), a, src.full->size());
     if (b - a < 16)
@@ -533,13 +535,16 @@ bool Renderer::renderKeys (const KeysSettings& k, const Rendered& r, const Rende
         slice.r[(size_t) (i - a)] = rr;
     }
 
-    const int outLength = stretched ? (int) std::llround (slice.size() / main.speed) : slice.size();
-    const float baseSemis = stretched ? main.semis : 0.0f;
+    const double baseLength = stretched ? slice.size() / main.speed : (double) slice.size();
+    const int outLength = std::max (16, (int) std::llround (baseLength * lengthFactor));
+    const float baseSemis = (stretched ? main.semis : 0.0f) + k.keyShift;
 
     auto out = std::make_unique<KeysRender>();
     out->renderedGen = r.gen;
     out->pad = k.pad;
     out->mask = k.mask;
+    out->keyShift = k.keyShift;
+    out->stretch = k.stretch;
     out->startPos = k.startSec * r.positionsPerSecond;
     out->endPos = endSec * r.positionsPerSecond;
     std::atomic<bool> ok { true };

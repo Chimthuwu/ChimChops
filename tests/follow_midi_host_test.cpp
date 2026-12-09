@@ -67,12 +67,57 @@ static std::vector<ui::PadButton*> padButtons (juce::Component& root)
     return r;
 }
 
-static void click (ui::PadButton& b)
+template <typename ComponentType>
+static ComponentType* findComponent (juce::Component& root)
+{
+    for (auto* child : root.getChildren())
+    {
+        if (auto* wanted = dynamic_cast<ComponentType*> (child))
+            return wanted;
+        if (auto* nested = findComponent<ComponentType> (*child))
+            return nested;
+    }
+    return nullptr;
+}
+
+static void checkBankResize (juce::AudioProcessorEditor& editor)
+{
+    auto* banks = findComponent<ui::PadBanks> (editor);
+    auto* layout = banks != nullptr ? findComponent<juce::ComboBox> (*banks) : nullptr;
+    check (layout != nullptr, "pad layout control found");
+    if (layout == nullptr)
+        return;
+
+    const int savedLayout = banks->getLayoutPreference();
+    const int savedBanks = banks->getVisibilityPreference();
+    layout->setSelectedId ((int) ui::PadBanks::Layout::Single, juce::sendNotificationSync);
+    layout->setSelectedId ((int) ui::PadBanks::Layout::Grid, juce::sendNotificationSync);
+    const auto* limits = editor.getConstrainer();
+    check (limits != nullptr, "editor resize constraints available");
+    if (limits != nullptr)
+    {
+        editor.setBoundsConstrained (editor.getBounds().withSize (720, 480));
+        const auto pads = padButtons (*banks);
+        int shown = 0;
+        for (auto* cell : pads)
+        {
+            const auto b = editor.getLocalArea (cell, cell->getLocalBounds());
+            if (! b.isEmpty() && editor.getLocalBounds().contains (b) && cell->getParentComponent()->isVisible())
+                ++shown;
+        }
+        check (shown == chop::kNumPads, "all 64 pads fit after shrinking the 2x2 layout to its minimum");
+        check (editor.getHeight() >= limits->getMinimumHeight(), "resize honours the active layout's minimum height");
+    }
+    banks->restorePreferences (savedLayout, savedBanks);
+}
+
+static void click (ui::PadButton& b, bool additive = false)
 {
     auto source = juce::Desktop::getInstance().getMainMouseSource();
     const juce::Point<float> at = b.getLocalBounds().getCentre().toFloat();
     const auto now = juce::Time::getCurrentTime();
-    const juce::MouseEvent down (source, at, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+    const auto modifiers = juce::ModifierKeys::leftButtonModifier | (additive ? juce::ModifierKeys::shiftModifier : 0);
+    const juce::MouseEvent down (source, at, juce::ModifierKeys (modifiers), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                                  &b, &b, now, at, now, 1, false);
     const juce::MouseEvent up (source, at, juce::ModifierKeys(), 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &b, &b, now, at, now, 1, false);
     b.mouseDown (down);
@@ -147,6 +192,22 @@ int main()
             check (false, "pad buttons found");
         }
 
+        check (pads.size() == chop::kNumPads, "each fixed bank has its own sixteen pads");
+        if (pads.size() == chop::kNumPads)
+        {
+            const int bankBefore = proc.bank;
+            const int padC = 2 * chop::kPadsPerBank + 8;
+            const int padD = 3 * chop::kPadsPerBank + 1;
+            proc.bank = 2;
+            click (*pads[(size_t) padC]);
+            click (*pads[(size_t) padD], true);
+            check (proc.bank == 2 && proc.selectedPad == padD && proc.getSelection() == std::vector<int> { padC, padD },
+                   "cross-bank selection preserves the keyboard bank and uses absolute pad indices");
+            check (! proc.getPad (padC).hasCue() && ! proc.getPad (padD).hasCue(), "empty clicks add no cues");
+            check (! ed->keyPressed (juce::KeyPress ('R', {}, 'r')), "R does nothing on an empty selection");
+            proc.bank = bankBefore;
+        }
+
         // Off: MIDI no longer moves the selection.
         proc.followMidiUI = false;
         const int before = proc.selectedPad;
@@ -172,6 +233,7 @@ int main()
             pump (0.05);
             check (other.followMidiUI == on, std::string ("FOLLOW MIDI ") + (on ? "on" : "off") + " survives save and restore");
         }
+        checkBankResize (*ed);
         ed.reset();
         pump (0.05);
     }

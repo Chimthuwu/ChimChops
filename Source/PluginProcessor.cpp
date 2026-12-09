@@ -71,7 +71,7 @@ Pad sanitise (Pad p, double lengthSec)
         p.end = -1.0;
     p.gainDb = clampF (p.gainDb, -24.0f, 12.0f, 0.0f);
     p.pan = clampF (p.pan, -1.0f, 1.0f, 0.0f);
-    p.keyShift = clampF (p.keyShift, -24.0f, 24.0f, 0.0f);
+    p.keyShift = clampF (p.keyShift, -Pad::maxKeyShift, Pad::maxKeyShift, 0.0f);
     p.stretch = clampF (p.stretch, -75.0f, 300.0f, 0.0f);
     p.filter = clampF (p.filter, -1.0f, 1.0f, 0.0f);
     p.attackMs = clampF (p.attackMs, 0.0f, 2000.0f, 1.0f);
@@ -355,12 +355,64 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             const int at = (int) juce::jlimit<int64_t> (cursor, until, p.samplesLeft);
             renderTo (cursor, at);
             cursor = at;
-            sampler.noteOn (p.note, p.velocity, c, p.channel);
+            sampler.noteOn (p.note, p.velocity, c, p.channel, p.pad);
             if (p.releaseAfter)
                 sampler.noteOff (p.note, p.channel);
             p = Pending {};
         }
     };
+
+    auto startNote = [&] (int note, int channel, float velocity, int at, int pad = -1) {
+        const double grid = quantizeGridBeats();
+        int64_t delay = 0;
+        if (grid > 0.0 && canQuantize)
+        {
+            const double beatsPerSample = bpm / 60.0 / getSampleRate();
+            const double now = ppq + at * beatsPerSample;
+            const double prev = std::floor (now / grid + 1e-9) * grid;
+            const double late = (now - prev) / beatsPerSample;
+            // Hits up to 30 ms late snap back to "now" rather than waiting a whole step.
+            if (late > 0.03 * getSampleRate())
+                delay = (int64_t) std::llround ((prev + grid - now) / beatsPerSample);
+        }
+        if (delay <= 0)
+            sampler.noteOn (note, velocity, c, channel, pad);
+        else
+            for (auto& p : pending)
+                if (p.note < 0)
+                {
+                    p = { note, velocity, at + delay, false, channel, pad };
+                    break;
+                }
+    };
+    auto stopNote = [&] (int note, int channel) {
+        bool waiting = false;
+        for (auto& p : pending)
+            if (p.note == note && p.channel == channel)
+            {
+                p.releaseAfter = true;
+                waiting = true;
+            }
+        if (! waiting)
+            sampler.noteOff (note, channel);
+    };
+
+    {
+        const auto scope = uiPadFifo.read (uiPadFifo.getNumReady());
+        auto auditionPad = [&] (int index) {
+            const auto [pad, on] = uiPadHits[(size_t) index];
+            // Auditions have stable note/release identities outside the host MIDI channel range.
+            const int channel = 17 + pad;
+            if (on)
+                startNote (kKeysRootNote, channel, 100.0f / 127.0f, 0, pad);
+            else
+                stopNote (kKeysRootNote, channel);
+        };
+        for (int i = 0; i < scope.blockSize1; ++i)
+            auditionPad (scope.startIndex1 + i);
+        for (int i = 0; i < scope.blockSize2; ++i)
+            auditionPad (scope.startIndex2 + i);
+    }
 
     for (const auto meta : midi)
     {
@@ -378,18 +430,6 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         {
             const int note = msg.getNoteNumber();
             held[(size_t) note] = true;
-            const double grid = quantizeGridBeats();
-            int64_t delay = 0;
-            if (grid > 0.0 && canQuantize)
-            {
-                const double beatsPerSample = bpm / 60.0 / getSampleRate();
-                const double now = ppq + at * beatsPerSample;
-                const double prev = std::floor (now / grid + 1e-9) * grid;
-                const double late = (now - prev) / beatsPerSample;
-                // Hits up to 30 ms late snap back to "now" rather than waiting a whole step.
-                if (late > 0.03 * getSampleRate())
-                    delay = (int64_t) std::llround ((prev + grid - now) / beatsPerSample);
-            }
             // MIDI learn: the next note-on maps to the pad that asked for it.
             if (learnPad.load (std::memory_order_relaxed) >= 0)
                 learnedNote.store (note, std::memory_order_relaxed);
@@ -407,30 +447,14 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
                 continue;
             }
             const int channel = juce::jlimit (1, 16, msg.getChannel());
-            if (delay <= 0)
-                sampler.noteOn (note, msg.getFloatVelocity(), c, channel);
-            else
-                for (auto& p : pending)
-                    if (p.note < 0)
-                    {
-                        p = { note, msg.getFloatVelocity(), at + delay, false, channel };
-                        break;
-                    }
+            startNote (note, channel, msg.getFloatVelocity(), at);
         }
         else if (msg.isNoteOff())
         {
             const int note = msg.getNoteNumber();
             const int channel = juce::jlimit (1, 16, msg.getChannel());
             held[(size_t) note] = false;
-            bool waiting = false;
-            for (auto& p : pending)
-                if (p.note == note && p.channel == channel)
-                {
-                    p.releaseAfter = true;
-                    waiting = true;
-                }
-            if (! waiting)
-                sampler.noteOff (note, channel);
+            stopNote (note, channel);
         }
         else if (msg.isControllerOfType (64))
         {
@@ -501,6 +525,17 @@ void FlayrChopProcessor::triggerFromUI (int note, bool on)
         uiNotes[(size_t) scope.startIndex1] = { note, on };
     else if (scope.blockSize2 > 0)
         uiNotes[(size_t) scope.startIndex2] = { note, on };
+}
+
+void FlayrChopProcessor::triggerPadFromUI (int pad, bool on)
+{
+    if (! juce::isPositiveAndBelow (pad, kNumPads))
+        return;
+    const auto scope = uiPadFifo.write (1);
+    if (scope.blockSize1 > 0)
+        uiPadHits[(size_t) scope.startIndex1] = { pad, on };
+    else if (scope.blockSize2 > 0)
+        uiPadHits[(size_t) scope.startIndex2] = { pad, on };
 }
 
 void FlayrChopProcessor::publishPads()
@@ -1033,6 +1068,7 @@ void FlayrChopProcessor::applyPadState (const juce::ValueTree& st)
             // 1.0/1.1 had tape-style "tape" pitch; it becomes the (time-kept) key shift.
             p.keyShift = t.getProperty ("keyShift", t.getProperty ("tape", 0.0f));
             p.stretch = t.getProperty ("stretch", 0.0f);
+            p.repitch = t.getProperty ("repitch", false);
             p.filter = t.getProperty ("filter", 0.0f);
             p.favorite = t.getProperty ("favorite", false);
             p.attackMs = t.getProperty ("attack", 1.0f);
@@ -1445,7 +1481,7 @@ void FlayrChopProcessor::timerCallback()
             j.startSec = p.cue;
             j.endSec = padEnd (i);
             j.keyShift = p.keyShift;
-            j.stretch = p.stretch;
+            j.stretch = p.renderStretch();
             j.mask = p.stemMask;
             j.stemGain = stemGains;
             j.formant = formant;
@@ -1459,7 +1495,10 @@ void FlayrChopProcessor::timerCallback()
             k.pad = selectedPad;
             k.startSec = pads[(size_t) selectedPad].cue;
             k.endSec = padEnd (selectedPad);
-            k.mask = pads[(size_t) selectedPad].stemMask;
+            const auto& p = pads[(size_t) selectedPad];
+            k.keyShift = p.keyShift;
+            k.stretch = p.renderStretch();
+            k.mask = p.stemMask;
             k.stemGain = readGlobals().stemGain;
             k.formant = apvts.getRawParameterValue ("formant")->load() > 0.5f;
             renderer.requestKeys (k);
@@ -1532,7 +1571,7 @@ void FlayrChopProcessor::setCueAtPlayhead (int pad)
         t = liveCueTime (sample->analysis, t);
     auto p = pads[(size_t) pad];
     const bool wasEmpty = ! p.hasCue();
-    p.cue = juce::jlimit (0.0, sample->lengthSec() - 0.01, t);
+    p.cue = juce::jlimit (0.0, juce::jmax (0.0, sample->lengthSec() - 0.01), t);
     p.end = -1.0;
     if (wasEmpty)
     {
@@ -1540,10 +1579,102 @@ void FlayrChopProcessor::setCueAtPlayhead (int pad)
         p = Pad {};
         p.cue = keep.cue;
     }
-    setPad (pad, p);
-    selection.reset();
-    selection.set ((size_t) pad);
-    selectedPad = pad;
+    setPad (pad, p, wasEmpty ? "Create slice" : "Move cue");
+    select (pad, false);
+}
+
+void FlayrChopProcessor::createSliceAtPlayhead (int pad)
+{
+    if (juce::isPositiveAndBelow (pad, kNumPads) && ! pads[(size_t) pad].hasCue())
+        setCueAtPlayhead (pad);
+}
+
+void FlayrChopProcessor::assignSliceRange (int pad, double start, double end)
+{
+    if (sample == nullptr || ! juce::isPositiveAndBelow (pad, kNumPads) || pads[(size_t) pad].hasCue()
+        || ! std::isfinite (start) || ! std::isfinite (end))
+        return;
+    const auto length = sample->lengthSec();
+    Pad p;
+    p.cue = juce::jlimit (0.0, length, start);
+    p.end = juce::jlimit (0.0, length, end);
+    if (p.end - p.cue < 0.005)
+        return;
+    setPad (pad, p, "Assign waveform range");
+    select (pad, false);
+}
+
+bool FlayrChopProcessor::reverseSlices (const std::vector<int>& which)
+{
+    return toggleSliceFlag (which, &Pad::reverse, "Reverse slices");
+}
+
+bool FlayrChopProcessor::toggleSliceRepitch (const std::vector<int>& which)
+{
+    return toggleSliceFlag (which, &Pad::repitch, "Change slice speed mode");
+}
+
+bool FlayrChopProcessor::toggleSliceFlag (const std::vector<int>& which, bool Pad::* flag, const juce::String& editName)
+{
+    std::vector<int> eligible;
+    bool allEnabled = true;
+    for (int i : which)
+    {
+        if (! juce::isPositiveAndBelow (i, kNumPads) || ! pads[(size_t) i].hasCue())
+            continue;
+        eligible.push_back (i);
+        allEnabled &= pads[(size_t) i].*flag;
+    }
+    if (eligible.empty())
+        return false;
+
+    // A mode toggle is a discrete undo step. Voices latch it when they start.
+    lastEditName.clear();
+    updatePads (eligible, [flag, allEnabled] (Pad& p) { p.*flag = ! allEnabled; }, editName);
+    return true;
+}
+
+bool FlayrChopProcessor::transposeSlices (const std::vector<int>& which, int semitones)
+{
+    if (sample == nullptr || semitones == 0)
+        return false;
+
+    const float step = (float) semitones;
+    const auto shiftedPitch = [step] (const Pad& p) {
+        return juce::jlimit (-Pad::maxKeyShift, Pad::maxKeyShift, p.keyShift + step);
+    };
+    std::vector<int> eligible;
+    for (int i : which)
+        if (juce::isPositiveAndBelow (i, kNumPads))
+        {
+            const auto& p = pads[(size_t) i];
+            if (p.hasCue() && shiftedPitch (p) != p.keyShift)
+                eligible.push_back (i);
+        }
+    if (eligible.empty())
+        return false;
+
+    updatePads (eligible, [shiftedPitch] (Pad& p) { p.keyShift = shiftedPitch (p); }, "Transpose slices");
+    return true;
+}
+
+bool FlayrChopProcessor::scaleSliceSpeed (const std::vector<int>& which, double factor)
+{
+    if (sample == nullptr || ! std::isfinite (factor) || factor <= 0.0 || factor == 1.0)
+        return false;
+    const auto scaledStretch = [factor] (const Pad& p) { return Pad::stretchForSpeed (p.speed() * factor); };
+    std::vector<int> eligible;
+    for (int i : which)
+        if (juce::isPositiveAndBelow (i, kNumPads))
+        {
+            const auto& p = pads[(size_t) i];
+            if (p.hasCue() && std::abs (scaledStretch (p) - p.stretch) > 1e-4f)
+                eligible.push_back (i);
+        }
+    if (eligible.empty())
+        return false;
+    updatePads (eligible, [scaledStretch] (Pad& p) { p.stretch = scaledStretch (p); }, "Change slice speed");
+    return true;
 }
 
 void FlayrChopProcessor::drainCueHits()
@@ -1561,6 +1692,7 @@ void FlayrChopProcessor::drainCueHits()
         selection.reset();
         selection.set ((size_t) hit.first);
         selectedPad = hit.first;
+        keysPadAudio = hit.first;
     };
     for (int i = 0; i < scope.blockSize1; ++i)
         apply (cueHits[(size_t) (scope.startIndex1 + i)]);
@@ -1663,7 +1795,7 @@ std::vector<int> FlayrChopProcessor::getSelection() const
     return v;
 }
 
-void FlayrChopProcessor::select (int pad, bool additive)
+void FlayrChopProcessor::select (int pad, bool additive, bool keepGroup)
 {
     if (! juce::isPositiveAndBelow (pad, kNumPads))
         return;
@@ -1675,12 +1807,20 @@ void FlayrChopProcessor::select (int pad, bool additive)
         if (selection.none())
             selection.set ((size_t) pad);
     }
-    else
+    else if (! keepGroup || ! selection.test ((size_t) pad))
     {
         selection.reset();
         selection.set ((size_t) pad);
     }
-    selectedPad = pad;
+    if (selection.test ((size_t) pad))
+        selectedPad = pad;
+    else if (! selection.test ((size_t) selectedPad))
+        for (int i = 0; i < kNumPads; ++i)
+            if (selection.test ((size_t) i))
+            {
+                selectedPad = i;
+                break;
+            }
     keysPadAudio = selectedPad;
     sendChangeMessage();
 }
@@ -1691,6 +1831,14 @@ void FlayrChopProcessor::selectAll (int bankIndex)
     for (int i = bankIndex * kPadsPerBank; i < (bankIndex + 1) * kPadsPerBank; ++i)
         if (pads[(size_t) i].hasCue())
             selection.set ((size_t) i);
+    if (selection.any() && ! selection.test ((size_t) selectedPad))
+        for (int i = bankIndex * kPadsPerBank; i < (bankIndex + 1) * kPadsPerBank; ++i)
+            if (selection.test ((size_t) i))
+            {
+                selectedPad = i;
+                keysPadAudio = i;
+                break;
+            }
     sendChangeMessage();
 }
 
@@ -1769,8 +1917,9 @@ int renderPadOffline (const Rendered& r, const PadTable& t, const PadRenders* pr
         return -1;
     const auto& p = t.pads[(size_t) pad];
     const double sliceSec = juce::jmax (0.0, t.endSec[(size_t) pad] - p.cue);
-    // Twice the slice plus the release covers any pitch/stretch, and keeps a wrong render bounded.
-    const auto cap = (int64_t) ((sliceSec * 2.0 + 5.0) * r.sampleRate);
+    // Allow slow slices to finish while keeping looped or malformed renders bounded.
+    const double factor = p.lengthFactor() / std::max (0.01, r.stretched ? r.speed : r.rate);
+    const auto cap = (int64_t) ((sliceSec * std::max (2.0, factor) + 5.0) * r.sampleRate);
 
     chop::Sampler sampler;
     sampler.prepare (r.sampleRate);
@@ -1779,7 +1928,8 @@ int renderPadOffline (const Rendered& r, const PadTable& t, const PadRenders* pr
     c.pads = &t;
     c.padRenders = pr;
     c.g = g;
-    sampler.noteOn (kFirstPadNote + pad, 1.0f, c, 1);
+    c.g.keysMode = false;
+    sampler.noteOn (kFirstPadNote + pad, 1.0f, c, 1, pad);
 
     constexpr int blockSize = 1024;
     std::vector<float> l ((size_t) blockSize), rr ((size_t) blockSize);
@@ -2085,6 +2235,7 @@ juce::ValueTree FlayrChopProcessor::buildSampleState() const
         t.setProperty ("pan", p.pan, nullptr);
         t.setProperty ("keyShift", p.keyShift, nullptr);
         t.setProperty ("stretch", p.stretch, nullptr);
+        t.setProperty ("repitch", p.repitch, nullptr);
         t.setProperty ("filter", p.filter, nullptr);
         t.setProperty ("favorite", p.favorite, nullptr);
         t.setProperty ("attack", p.attackMs, nullptr);
@@ -2290,7 +2441,7 @@ juce::ValueTree FlayrChopProcessor::cleanSampleState (const juce::ValueTree& s)
         {
             juce::ValueTree pad ("Pad");
             pad.setProperty ("index", i, nullptr);
-            copyProperties (t, pad, { "cue", "end", "gain", "pan", "keyShift", "tape", "stretch", "filter", "favorite", "attack", "release",
+            copyProperties (t, pad, { "cue", "end", "gain", "pan", "keyShift", "tape", "stretch", "repitch", "filter", "favorite", "attack", "release",
                                       "mode", "reverse", "choke", "stems", "note" },
                             kMaxValueChars);
             out.appendChild (pad, nullptr);

@@ -7,16 +7,17 @@ namespace ui
 namespace
 {
 constexpr int mixedId = 100;
+constexpr int insetX = 12, insetY = 9;
+constexpr int knobRowHeight = 82, actionRowHeight = 26, stemRowHeight = 24;
+constexpr int stemCaptionHeight = 12, stemGap = 7, footerHeight = 22;
+
+int knobRows (int width) { return width >= 454 ? 1 : 2; }
+int actionRows (int width) { return width >= 398 ? 1 : 2; }
+int stemColumns (int width) { return width >= 414 ? kMaxStems : 3; }
 }
 
 PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
 {
-    // The workspace tab already names this section, so no second heading is drawn here.
-    sectionCaption.setVisible (false);
-    sectionCaption.setText ("SELECTED PAD", juce::dontSendNotification);
-    sectionCaption.setFont (font (textCaption, true));
-    sectionCaption.setColour (juce::Label::textColourId, dim);
-
     addAndMakeVisible (title);
     title.setFont (font (textValue, true));
     title.setColour (juce::Label::textColourId, text);
@@ -46,13 +47,14 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
     addAndMakeVisible (advancedBtn);
     advancedBtn.setClickingTogglesState (true);
     advancedBtn.setToggleState (advancedOpen, juce::dontSendNotification);
-    advancedBtn.setTooltip ("Mode, choke, reverse and the stems this pad plays");
+    advancedBtn.setTooltip ("Playback mode, choke group and the stems this pad plays");
     advancedBtn.onClick = [this] {
         advancedOpen = advancedBtn.getToggleState();
         advancedBtn.setButtonText (advancedOpen ? juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xbe")
                                                 : juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xb8"));
         resized();
         repaint();
+        if (onChanged) onChanged();
     };
     advancedBtn.setButtonText (advancedOpen ? juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xbe")
                                             : juce::String::fromUTF8 ("MODE & STEMS \xe2\x96\xb8"));
@@ -89,20 +91,24 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
     padRelease.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.releaseMs = (float) padRelease.slider.getValue(); }, "Pad release"); };
 
     setupKnob (padKey, "PITCH");
-    padKey.slider.setRange (-24.0, 24.0, 1.0);
+    padKey.slider.setRange (-Pad::maxKeyShift, Pad::maxKeyShift, 1.0);
     padKey.slider.setTextValueSuffix (" st");
     padKey.slider.getProperties().set ("bipolar", true);
-    padKey.slider.setTooltip ("Change this pad's key, keeping its length (HQ Stretch)");
+    padKey.slider.setTooltip ("Transpose selected slices with Page Up or Page Down. Hold Shift for an octave.");
     padKey.slider.setDoubleClickReturnValue (true, 0.0);
     padKey.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.keyShift = (float) padKey.slider.getValue(); }, "Pad pitch"); };
 
-    setupKnob (padStretch, "STRETCH");
-    padStretch.slider.setRange (-75.0, 300.0, 1.0);
-    padStretch.slider.setTextValueSuffix (" %");
+    setupKnob (padStretch, "SPEED");
+    padStretch.slider.setRange (Pad::minSpeed, Pad::maxSpeed, 0.001);
+    padStretch.slider.setSkewFactorFromMidPoint (1.0);
+    padStretch.slider.setTextValueSuffix ("x");
+    padStretch.slider.setNumDecimalPlacesToDisplay (2);
     padStretch.slider.getProperties().set ("bipolar", true);
-    padStretch.slider.setTooltip ("Make this pad longer or shorter, keeping its pitch");
-    padStretch.slider.setDoubleClickReturnValue (true, 0.0);
-    padStretch.slider.onValueChange = [this] { editPad ([this] (Pad& p) { p.stretch = (float) padStretch.slider.getValue(); }, "Pad stretch"); };
+    padStretch.slider.setTooltip ("Numpad + doubles slice speed. Numpad - halves it.");
+    padStretch.slider.setDoubleClickReturnValue (true, 1.0);
+    padStretch.slider.onValueChange = [this] {
+        editPad ([this] (Pad& p) { p.stretch = Pad::stretchForSpeed (padStretch.slider.getValue()); }, "Pad speed");
+    };
 
     addAndMakeVisible (playbackCaption);
     playbackCaption.setText ("PLAYBACK", juce::dontSendNotification);
@@ -131,9 +137,33 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
     };
 
     addAndMakeVisible (padReverse);
-    padReverse.setClickingTogglesState (true);
-    padReverse.setTooltip ("Play this slice backwards");
-    padReverse.onClick = [this] { editPad ([this] (Pad& p) { p.reverse = padReverse.getToggleState(); }, "Reverse"); };
+    padReverse.setToggleable (true);
+    padReverse.setTooltip ("Reverse slice (R). Applies to all populated pads in the selection.");
+    padReverse.setDescription (padReverse.getTooltip());
+    padReverse.onClick = [this] {
+        if (proc.reverseSlices (proc.getSelection()) && onChanged)
+            onChanged();
+    };
+
+    addAndMakeVisible (speedMode);
+    speedMode.setToggleable (true);
+    speedMode.setTitle ("Slice speed mode");
+    speedMode.setTooltip ("Toggle Stretch and Repitch (numpad *). Repitch makes pitch follow playback speed.");
+    speedMode.setDescription (speedMode.getTooltip());
+    speedMode.onClick = [this] {
+        if (proc.toggleSliceRepitch (proc.getSelection()) && onChanged)
+            onChanged();
+    };
+
+    addChildComponent (createSlice);
+    createSlice.getProperties().set ("outline", true);
+    createSlice.onClick = [this] {
+        proc.createSliceAtPlayhead (primaryPad());
+        if (onChanged) onChanged();
+    };
+    addChildComponent (assignRange);
+    assignRange.setTooltip ("Shift-drag on the waveform to select a range. Assign it to this pad.");
+    assignRange.onClick = [this] { if (onAssignRange) onAssignRange (primaryPad()); };
 
     for (int i = 0; i < kMaxStems; ++i)
     {
@@ -152,6 +182,7 @@ PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
 void PadInspector::setupKnob (Knob& k, const juce::String& name)
 {
     addAndMakeVisible (k.slider);
+    k.slider.setTitle (name.toLowerCase());
     k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 15);
     k.slider.setColour (juce::Slider::textBoxTextColourId, textMid);
     addAndMakeVisible (k.label);
@@ -224,19 +255,36 @@ void PadInspector::refresh()
     const bool stretchMixed = valueIsMixed ([] (const Pad& q) { return q.stretch; });
     const bool modeMixed = valueIsMixed ([] (const Pad& q) { return (float) q.mode; });
     const bool chokeMixed = valueIsMixed ([] (const Pad& q) { return (float) q.choke; });
-    const bool reverseMixed = valueIsMixed ([] (const Pad& q) { return q.reverse ? 1.0f : 0.0f; });
+    bool hasForward = false, hasReversed = false, hasStretch = false, hasRepitch = false;
+    for (const auto pad : sel)
+    {
+        const auto slice = proc.getPad (pad);
+        if (slice.hasCue())
+        {
+            hasForward |= ! slice.reverse;
+            hasReversed |= slice.reverse;
+            hasStretch |= ! slice.repitch;
+            hasRepitch |= slice.repitch;
+        }
+    }
+    const bool reverseMixed = hasForward && hasReversed;
+    editingSlices = hasForward || hasReversed;
     const bool favoriteMixed = valueIsMixed ([] (const Pad& q) { return q.favorite ? 1.0f : 0.0f; });
 
     const bool anyMixed = gainMixed || panMixed || filterMixed || attackMixed || releaseMixed || keyMixed
-                          || stretchMixed || modeMixed || chokeMixed || reverseMixed || favoriteMixed;
+                          || stretchMixed || modeMixed || chokeMixed || reverseMixed || favoriteMixed
+                          || (hasStretch && hasRepitch);
 
     if (sel.size() > 1)
     {
         title.setText (juce::String ((int) sel.size()) + " PADS", juce::dontSendNotification);
         title.setColour (juce::Label::textColourId, anyMixed ? warn : text);
-        info.setText (anyMixed ? "Values differ - MIXED controls change every selected pad."
-                               : "Changes apply to every selected pad.",
-                      juce::dontSendNotification);
+        juce::StringArray banks;
+        for (const int pad : sel)
+            banks.addIfNotAlreadyThere (juce::String::charToString ('A' + pad / kPadsPerBank));
+        auto summary = (banks.size() > 1 ? "Banks " : "Bank ") + banks.joinIntoString (", ");
+        summary += anyMixed ? "  /  Mixed values" : "  /  Shared edits";
+        info.setText (summary, juce::dontSendNotification);
         info.setColour (juce::Label::textColourId, dim);
     }
     else
@@ -251,7 +299,7 @@ void PadInspector::refresh()
                           juce::dontSendNotification);
         }
         else
-            info.setText ("Empty. Play the track and hit this pad, or drag on the waveform.",
+            info.setText (proc.hasSample() ? "Empty pad" : "Load a sample to create a slice.",
                           juce::dontSendNotification);
         info.setColour (juce::Label::textColourId, p.hasCue() ? dim : dim.withAlpha (0.8f));
     }
@@ -262,7 +310,7 @@ void PadInspector::refresh()
     padAttack.slider.setValue (p.attackMs, juce::dontSendNotification);
     padRelease.slider.setValue (p.releaseMs, juce::dontSendNotification);
     padKey.slider.setValue (p.keyShift, juce::dontSendNotification);
-    padStretch.slider.setValue (p.stretch, juce::dontSendNotification);
+    padStretch.slider.setValue (p.speed(), juce::dontSendNotification);
     setMixed (padGain, gainMixed);
     setMixed (padPan, panMixed);
     setMixed (padFilter, filterMixed);
@@ -273,7 +321,12 @@ void PadInspector::refresh()
 
     padMode.setSelectedId (modeMixed ? mixedId : (int) p.mode + 1, juce::dontSendNotification);
     padChoke.setSelectedId (chokeMixed ? mixedId : p.choke + 1, juce::dontSendNotification);
-    padReverse.setToggleState (p.reverse, juce::dontSendNotification);
+    padReverse.setToggleState (hasReversed && ! hasForward, juce::dontSendNotification);
+    padReverse.setButtonText (hasReversed && ! hasForward ? "Reversed" : "Reverse");
+    speedMode.setToggleState (hasRepitch && ! hasStretch, juce::dontSendNotification);
+    speedMode.setButtonText (hasRepitch ? (hasStretch ? "Mixed mode" : "Repitch") : "Stretch");
+    if (hasStretch && hasRepitch) speedMode.getProperties().set ("mixed", true);
+    else speedMode.getProperties().remove ("mixed");
     if (reverseMixed) padReverse.getProperties().set ("mixed", true); else padReverse.getProperties().remove ("mixed");
     favoriteBtn.setToggleState (p.favorite, juce::dontSendNotification);
     if (favoriteMixed) favoriteBtn.getProperties().set ("mixed", true); else favoriteBtn.getProperties().remove ("mixed");
@@ -303,6 +356,7 @@ void PadInspector::refresh()
         b.setToggleState ((p.stemMask >> st) & 1u, juce::dontSendNotification);
     }
 
+    updateContext();
     repaint();
     if (stemCount != lastStemCount)
     {
@@ -324,9 +378,40 @@ void PadInspector::setAdvancedOpen (bool shouldBeOpen)
     repaint();
 }
 
+int PadInspector::minimumHeightForWidth (int width)
+{
+    const int stemRows = kMaxStems / stemColumns (width);
+    const int header = 2 * insetY + 24 + 16 + 6 + 1 + 6;
+    const int playback = 13 + 26 + stemGap + stemCaptionHeight + stemRows * stemRowHeight;
+    return header + actionRows (width) * actionRowHeight + 4 + knobRows (width) * knobRowHeight + 5 + playback + footerHeight;
+}
+
+void PadInspector::setRangeAvailable (bool available)
+{
+    rangeAvailable = available;
+    assignRange.setEnabled (rangeAvailable);
+}
+
+void PadInspector::updateContext()
+{
+    const bool empty = ! editingSlices;
+    for (auto* c : std::initializer_list<juce::Component*> { &clearBtn, &favoriteBtn, &advancedBtn, &padReverse, &speedMode })
+        c->setVisible (! empty);
+    for (auto* k : { &padGain, &padPan, &padFilter, &padAttack, &padRelease, &padKey, &padStretch })
+    {
+        k->label.setVisible (! empty);
+        k->slider.setVisible (! empty);
+    }
+    createSlice.setVisible (empty);
+    createSlice.setEnabled (proc.hasSample());
+    assignRange.setVisible (empty && proc.hasSample());
+    assignRange.setEnabled (rangeAvailable);
+    resized();
+}
+
 void PadInspector::layoutKnobs (juce::Rectangle<int> area)
 {
-    const bool oneRow = area.getWidth() >= 430;
+    const bool oneRow = knobRows (getWidth()) == 1;
     const int count = 7;
     const int perRow = oneRow ? count : 4;
     const int rows = (count + perRow - 1) / perRow;
@@ -345,52 +430,61 @@ void PadInspector::layoutKnobs (juce::Rectangle<int> area)
 
 void PadInspector::resized()
 {
-    auto r = getLocalBounds().reduced (12, 9);
+    auto r = getLocalBounds().reduced (insetX, insetY);
 
     auto header = r.removeFromTop (24);
-    advancedBtn.setBounds (header.removeFromRight (108).reduced (0, 3));
-    header.removeFromRight (5);
-    clearBtn.setBounds (header.removeFromRight (56).reduced (0, 3));
-    header.removeFromRight (5);
-    favoriteBtn.setBounds (header.removeFromRight (88).reduced (0, 3));
+    clearBtn.setBounds (header.removeFromRight (55).reduced (0, 1));
     title.setBounds (header);
     auto infoRow = r.removeFromTop (16);
     noteBtn.setBounds (infoRow.removeFromRight (62));
     info.setBounds (infoRow);
     r.removeFromTop (6);
 
-    auto hairline = r.removeFromTop (1);
-    juce::ignoreUnused (hairline);
+    r.removeFromTop (1);
     r.removeFromTop (6);
 
-    const bool oneRow = r.getWidth() >= 430;
-    essentialArea = r.removeFromTop (oneRow ? 82 : 164);
-    layoutKnobs (essentialArea);
+    if (! editingSlices)
+    {
+        for (auto* c : std::initializer_list<juce::Component*> { &playbackCaption, &padMode, &padChoke })
+            c->setVisible (false);
+        for (auto& b : padStems)
+            b.setVisible (false);
+        auto row = r.removeFromTop (26);
+        createSlice.setBounds (row.removeFromLeft (juce::jmin (170, row.getWidth() / 2)).reduced (0, 1));
+        assignRange.setBounds (row.removeFromLeft (164).reduced (2, 1));
+        return;
+    }
+
+    auto actions = r.removeFromTop (actionRowHeight);
+    padReverse.setBounds (actions.removeFromLeft (83).reduced (0, 1));
+    speedMode.setBounds (actions.removeFromLeft (84).reduced (2, 1));
+    favoriteBtn.setBounds (actions.removeFromLeft (91).reduced (3, 1));
+    if (actionRows (getWidth()) == 2)
+        actions = r.removeFromTop (actionRowHeight);
+    advancedBtn.setBounds (actions.removeFromLeft (113).reduced (1, 1));
+    r.removeFromTop (4);
+
+    layoutKnobs (r.removeFromTop (knobRows (getWidth()) * knobRowHeight));
 
     r.removeFromTop (5);
-    secondaryArea = r;
-    const bool roomForHint = r.getHeight() > 116;
-    if (roomForHint)
-        secondaryArea = r.withTrimmedBottom (22);
+    secondaryArea = r.withTrimmedBottom (footerHeight);
 
     if (! advancedOpen)
     {
-        for (auto* c : std::initializer_list<juce::Component*> { &playbackCaption, &padMode, &padChoke, &padReverse })
+        for (auto* c : std::initializer_list<juce::Component*> { &playbackCaption, &padMode, &padChoke })
             c->setVisible (false);
         for (auto& b : padStems)
             b.setVisible (false);
         return;
     }
 
-    for (auto* c : std::initializer_list<juce::Component*> { &playbackCaption, &padMode, &padChoke, &padReverse })
+    for (auto* c : std::initializer_list<juce::Component*> { &playbackCaption, &padMode, &padChoke })
         c->setVisible (true);
 
     playbackCaption.setBounds (secondaryArea.removeFromTop (13));
     auto row = secondaryArea.removeFromTop (26);
-    const int w3 = row.getWidth() / 3;
-    padMode.setBounds (row.removeFromLeft (w3).reduced (1, 1));
-    padChoke.setBounds (row.removeFromLeft (w3).reduced (1, 1));
-    padReverse.setBounds (row.reduced (1, 1));
+    padMode.setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (1, 1));
+    padChoke.setBounds (row.reduced (1, 1));
 
     const auto& names = proc.getStemNames();
     if (names.isEmpty())
@@ -401,15 +495,15 @@ void PadInspector::resized()
         return;
     }
 
-    if (secondaryArea.getHeight() >= 40)
+    secondaryArea.removeFromTop (stemGap + stemCaptionHeight);
+    const int count = juce::jmin (kMaxStems, names.size());
+    const int cols = juce::jmin (count, stemColumns (getWidth()));
+    for (int i = 0; i < count; ++i)
     {
-        secondaryArea.removeFromTop (7);
-        auto cap = secondaryArea.removeFromTop (12);
-        juce::ignoreUnused (cap);
-        auto stemRow = secondaryArea.removeFromTop (24);
-        const int sw = stemRow.getWidth() / juce::jmax (1, juce::jmin (kMaxStems, names.size()));
-        for (auto& b : padStems)
-            b.setBounds (stemRow.removeFromLeft (sw).reduced (1, 1));
+        const int x = secondaryArea.getX() + (i % cols) * secondaryArea.getWidth() / cols;
+        const int xNext = secondaryArea.getX() + (i % cols + 1) * secondaryArea.getWidth() / cols;
+        const int y = secondaryArea.getY() + i / cols * stemRowHeight;
+        padStems[(size_t) i].setBounds (juce::Rectangle<int> (x, y, xNext - x, stemRowHeight).reduced (1, 1));
     }
 }
 
@@ -422,13 +516,16 @@ void PadInspector::paint (juce::Graphics& g)
     g.setColour (lineSoft);
     g.drawHorizontalLine (y, 12.0f, (float) getWidth() - 12.0f);
 
+    if (! editingSlices)
+        return;
+
     if (advancedOpen)
     {
         if (! proc.getStemNames().isEmpty() && padStems[0].isVisible())
         {
             g.setFont (font (textCaption, true));
             g.setColour (dim);
-            g.drawText ("PLAYS STEMS", padStems[0].getX(), padStems[0].getY() - 12, 200, 12,
+            g.drawText ("PLAYS STEMS", padStems[0].getX(), padStems[0].getY() - stemCaptionHeight, 200, stemCaptionHeight,
                         juce::Justification::left, false);
         }
     }

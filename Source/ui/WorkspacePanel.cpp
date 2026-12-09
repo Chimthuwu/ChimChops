@@ -4,8 +4,18 @@ using namespace chop;
 
 namespace ui
 {
-WorkspacePanel::WorkspacePanel (FlayrChopProcessor& p, PadInspector& padPanel, GlobalPanel& globalPanel, StemMixer& stemMixer)
-    : proc (p), pad (padPanel), global (globalPanel), stems (stemMixer)
+namespace
+{
+constexpr int tabHeight = 28, tabSpacing = 7, sectionSpacing = 8;
+constexpr int globalMinHeight = 252;
+
+int inspectorWidth (int width) { return juce::jlimit (330, 478, width * 35 / 100); }
+int dockWidth (int width) { return juce::jlimit (342, 580, width * 39 / 100); }
+} // namespace
+
+WorkspacePanel::WorkspacePanel (FlayrChopProcessor& p, PadBanks& padBanks, PadInspector& padPanel,
+                                GlobalPanel& globalPanel, StemMixer& stemMixer)
+    : proc (p), banks (padBanks), pad (padPanel), global (globalPanel), stems (stemMixer), dock (p, true)
 {
     const char* names[] = { "PAD", "GLOBAL", "STEMS" };
     for (int i = 0; i < 3; ++i)
@@ -13,8 +23,6 @@ WorkspacePanel::WorkspacePanel (FlayrChopProcessor& p, PadInspector& padPanel, G
         auto& b = tabs[(size_t) i];
         addAndMakeVisible (b);
         b.setButtonText (names[i]);
-        b.setClickingTogglesState (true);
-        b.setRadioGroupId (0x5757524b);
         b.getProperties().set ("workspacetab", true);
         b.onClick = [this, i] {
             setTab ((Tab) i);
@@ -23,26 +31,16 @@ WorkspacePanel::WorkspacePanel (FlayrChopProcessor& p, PadInspector& padPanel, G
         };
     }
 
-    // The three sections are children here, so the workspace decides which one is on screen. Each
-    // lives in its own viewport: a short window scrolls the section instead of clipping it.
-    for (auto* v : { &padView, &globalView, &stemsView })
-    {
-        addChildComponent (*v);
-        v->setScrollBarsShown (true, false);
-        v->setScrollBarThickness (8);
-        v->setColour (juce::ScrollBar::thumbColourId, proc.theme.border().brighter (0.25f));
-        v->setColour (juce::ScrollBar::trackColourId, juce::Colours::transparentBlack);
-    }
-    padView.setViewedComponent (&pad, false);
-    globalView.setViewedComponent (&global, false);
-    stemsView.setViewedComponent (&stems, false);
+    for (auto* section : std::initializer_list<juce::Component*> { &banks, &pad, &global, &stems, &dock })
+        addChildComponent (*section);
     setTab (Tab::Pad);
 }
 
 void WorkspacePanel::setTab (Tab t)
 {
     tab = t;
-    tabs[(size_t) tab].setToggleState (true, juce::dontSendNotification);
+    for (size_t i = 0; i < tabs.size(); ++i)
+        tabs[i].setToggleState (i == (size_t) tab, juce::dontSendNotification);
     applyVisibility();
     resized();
     repaint();
@@ -50,24 +48,40 @@ void WorkspacePanel::setTab (Tab t)
 
 void WorkspacePanel::applyVisibility()
 {
-    padView.setVisible (tab == Tab::Pad);
-    globalView.setVisible (tab == Tab::Global);
-    stemsView.setVisible (tab == Tab::Stems);
+    banks.setVisible (tab == Tab::Pad);
+    pad.setVisible (tab == Tab::Pad);
+    dock.setVisible (tab == Tab::Global);
+    global.setVisible (tab == Tab::Global);
+    stems.setVisible (tab == Tab::Stems);
 }
 
 void WorkspacePanel::refresh()
 {
     const int n = proc.numStems();
     tabs[2].setButtonText (n > 0 ? "STEMS " + juce::String (n) : juce::String ("STEMS"));
-    applyVisibility();
-    resized(); // the stem rack's natural height follows the stem count
+    dock.refresh();
+    resized();
+}
+
+int WorkspacePanel::minimumHeightForWidth (int width) const
+{
+    constexpr int header = tabHeight + tabSpacing;
+    if (tab == Tab::Pad)
+    {
+        const int side = inspectorWidth (width);
+        return header + juce::jmax (PadInspector::minimumHeightForWidth (side),
+                                    banks.minimumHeightForWidth (width - side - sectionSpacing));
+    }
+    if (tab == Tab::Global)
+        return header + juce::jmax (globalMinHeight, dock.preferredHeight (dockWidth (width)));
+    return header + stems.preferredHeight (width);
 }
 
 void WorkspacePanel::resized()
 {
-    auto r = getLocalBounds().reduced (12, 10);
-    tabArea = r.removeFromTop (30);
-    r.removeFromTop (8);
+    auto r = getLocalBounds();
+    tabArea = r.removeFromTop (tabHeight);
+    r.removeFromTop (tabSpacing);
     contentArea = r;
 
     auto bar = tabArea;
@@ -75,21 +89,32 @@ void WorkspacePanel::resized()
     for (auto& b : tabs)
         b.setBounds (bar.removeFromLeft (tabW).reduced (0, 1));
 
-    padView.setBounds (contentArea);
-    globalView.setBounds (contentArea);
-    stemsView.setBounds (contentArea);
-
-    // The sections keep their natural height; the viewport only scrolls when the window is short.
-    pad.setSize (padView.getMaximumVisibleWidth(), juce::jmax (padView.getHeight(), 246));
-    global.setSize (globalView.getMaximumVisibleWidth(), juce::jmax (globalView.getHeight(), 252));
-    stems.setSize (stemsView.getMaximumVisibleWidth(),
-                   juce::jmax (stemsView.getHeight(), stems.preferredHeight (false)));
+    if (tab == Tab::Pad)
+    {
+        pad.setBounds (r.removeFromRight (inspectorWidth (r.getWidth())));
+        r.removeFromRight (sectionSpacing);
+        banks.setBounds (r);
+    }
+    else if (tab == Tab::Global)
+    {
+        const auto side = r.removeFromRight (dockWidth (r.getWidth()));
+        r.removeFromRight (sectionSpacing);
+        global.setBounds (r);
+        dock.setBounds (side.withHeight (dock.preferredHeight (side.getWidth())));
+    }
+    else
+        stems.setBounds (r);
 }
 
 void WorkspacePanel::paint (juce::Graphics& g)
 {
-    // One surface for the whole workspace: the sections inside do not draw cards of their own.
-    drawPanel (g, getLocalBounds(), 10.0f, false, &proc.theme);
+    g.fillAll (proc.theme.panel());
+    g.setColour (proc.theme.borderSoft());
+    if (tab == Tab::Pad || tab == Tab::Global)
+    {
+        const auto x = (tab == Tab::Pad ? pad.getX() : dock.getX()) - 4;
+        g.drawVerticalLine (x, (float) contentArea.getY(), (float) contentArea.getBottom());
+    }
 
     // A single hairline under the tab row, with the active tab marked in the accent colour.
     const float y = (float) tabArea.getBottom() + 3.0f;

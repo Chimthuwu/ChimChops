@@ -31,7 +31,7 @@ public:
 
     void refresh();
     void updatePosition (double seconds, double length);
-    void setCompact (bool shouldBeCompact);
+    static constexpr int barHeight = 80;
 
     std::function<void()> onLoad, onExport, onKit, onPlayToggle, onCancel, onAppearance;
     juce::Rectangle<int> gearBounds() const { return gear.getBounds(); }
@@ -39,10 +39,11 @@ public:
 private:
     FlayrChopProcessor& proc;
     GearButton gear { proc };
+    juce::ImageComponent logo;
     juce::TextButton loadBtn { "LOAD" }, exportBtn { "EXPORT" }, kitBtn { "KIT" }, playBtn { "PLAY" }, cancelBtn { "CANCEL" };
     juce::Label fileLabel, metaLabel, statusLabel, timeLabel;
     double progressValue = -1.0;
     juce::ProgressBar progressBar { progressValue };
-    bool compact = false;
+    int logoDividerX = 0, detailsDividerX = 0;
 };
 } // namespace ui

@@ -7,10 +7,12 @@ namespace ui
 {
 // The main work surface. Static content (waveform, grid, cues, selection) is rendered into a cached
 // image; the 30 Hz timer only repaints the narrow columns where the playhead or a voice moved.
-class Waveform : public juce::Component
+class Waveform : public juce::Component, private juce::Timer
 {
 public:
-    explicit Waveform (FlayrChopProcessor& p) : proc (p) {}
+    explicit Waveform (FlayrChopProcessor&);
+    ~Waveform() override;
+    bool keyPressed (const juce::KeyPress&) override;
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -22,6 +24,9 @@ public:
     void mouseMagnify (const juce::MouseEvent&, float scale) override;
 
     void resetView();
+    void clearRange();
+    bool hasRange() const { return range.getLength() >= 0.005; }
+    void assignRange (int pad);
     void zoomAround (double t, double factor);
     void clampView();
 
@@ -35,12 +40,17 @@ public:
 
     double viewStart = 0.0, viewLen = 0.0;
     std::function<void()> onViewChanged, onSelectionChanged;
+    std::function<int (juce::Point<int>)> findDropTarget;
+    std::function<void (int)> onHoverPad;
 
 private:
     void paintBase (juce::Graphics&);
     void drawCueFlags (juce::Graphics&, bool inBankPass);
     void repaintAt (double seconds, float halfWidth);
     void rebuildCacheIfNeeded();
+    void showMenu (double, int target, bool atPointer);
+    void audition (int pad);
+    void timerCallback() override;
 
     double timeAt (float x) const;
     float xAt (double t) const;
@@ -48,9 +58,10 @@ private:
     int endHandleAt (juce::Point<float>) const;
 
     FlayrChopProcessor& proc;
-    int draggingPad = -1, draggingEnd = -1;
-    bool creating = false, movedSinceDown = false;
-    double dragTime = 0.0, downTime = 0.0;
+    int draggingPad = -1, draggingEnd = -1, copyingPad = -1, auditionPad = -1;
+    bool creating = false, movedSinceDown = false, selectingRange = false;
+    double dragTime = 0.0, downTime = 0.0, rangeAnchor = -1.0;
+    juce::Range<double> range;
     int hoverFlag = -1;
     bool stemView = false;
 

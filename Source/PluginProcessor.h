@@ -81,6 +81,12 @@ public:
 
     // Cues. An empty pad hit (click, key or MIDI) drops a cue at the playhead.
     void setCueAtPlayhead (int pad);
+    void createSliceAtPlayhead (int pad);
+    void assignSliceRange (int pad, double start, double end);
+    bool reverseSlices (const std::vector<int>& which);
+    bool transposeSlices (const std::vector<int>& which, int semitones);
+    bool scaleSliceSpeed (const std::vector<int>& which, double factor);
+    bool toggleSliceRepitch (const std::vector<int>& which);
     void nudge (const std::vector<int>& pads, double seconds);
     void setEnd (int pad, double seconds);
     void deletePads (const std::vector<int>& pads);
@@ -90,7 +96,7 @@ public:
     // Selection (message thread). selectedPad is the primary one the inspector shows.
     std::vector<int> getSelection() const;
     bool isSelected (int pad) const { return selection.test ((size_t) pad); }
-    void select (int pad, bool additive);
+    void select (int pad, bool additive, bool keepGroup = false);
     void selectAll (int bank);
 
     bool hasSample() const { return sample != nullptr; }
@@ -165,7 +171,8 @@ public:
     double getSpeed() const;
     double getHostBpm() const { return hostBpm.load(); }
 
-    void triggerFromUI (int note, bool on); // pads clicked or keys played in the editor
+    void triggerFromUI (int note, bool on); // computer-keyboard performance keys
+    void triggerPadFromUI (int pad, bool on); // absolute pad audition
 
     // Current audio for exports and drag-out (message thread).
     const chop::Rendered* currentRender() const { return rendered.get(); }
@@ -246,6 +253,7 @@ private:
     std::atomic<double> idlePlayhead { 0.0 }; // where play starts when stopped
     juce::AbstractFifo cueFifo { 64 };
     std::array<std::pair<int, float>, 64> cueHits {};
+    bool toggleSliceFlag (const std::vector<int>& which, bool chop::Pad::* flag, const juce::String& editName);
     void drainCueHits();
     std::atomic<int> midiHitPad { -1 }; // the pad the host's last note-on hit, for Follow MIDI
     void followMidiHit();
@@ -297,9 +305,19 @@ private:
     // UI note queue into the audio thread.
     juce::AbstractFifo uiFifo { 256 };
     std::array<std::pair<int, bool>, 256> uiNotes {};
+    juce::AbstractFifo uiPadFifo { 256 };
+    std::array<std::pair<int, bool>, 256> uiPadHits {};
 
     // Quantized hits waiting for the grid.
-    struct Pending { int note = -1; float velocity = 0; int64_t samplesLeft = 0; bool releaseAfter = false; int channel = 1; };
+    struct Pending
+    {
+        int note = -1;
+        float velocity = 0.0f;
+        int64_t samplesLeft = 0;
+        bool releaseAfter = false;
+        int channel = 1;
+        int pad = -1;
+    };
     std::array<Pending, 64> pending {};
     std::array<bool, 128> held {};
 

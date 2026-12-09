@@ -233,6 +233,81 @@ static void testPads()
     CHECK (smp.activeVoices() == 0, "empty pad stays silent");
 }
 
+static void testRepitchSpeed()
+{
+    Rendered r;
+    r.full = tone (220.0, 2.0);
+    r.positionsPerSecond = kSr;
+    PadTable pads;
+    auto& pad = pads.pads[0];
+    pad.cue = 0.25;
+    pad.end = 1.25;
+    pad.repitch = true;
+    resolveEnds (pads, 2.0);
+
+    Context c;
+    c.pads = &pads;
+    c.rendered = &r;
+    c.g.velocity = 0.0f;
+
+    for (const double speed : { 2.0, 0.5 })
+    {
+        pad.stretch = Pad::stretchForSpeed (speed);
+        CHECK (! pad.needsRender(), "neutral Repitch uses the existing buffer");
+        Sampler sampler;
+        sampler.prepare (kSr);
+        const int duration = (int) (kSr / speed);
+        const int n = duration + 1024;
+        std::vector<float> left ((size_t) n), right ((size_t) n);
+        sampler.noteOn (kFirstPadNote, 1.0f, c);
+        sampler.render (left.data(), right.data(), n, c);
+        const auto measured = frequency (left, 200, duration - 200);
+        CHECK (std::abs (measured - 220.0 * speed) < 1.0, "Repitch at %.2fx played %.2f Hz", speed, measured);
+        CHECK (rms (left, duration - 4096, duration - 1024) > 0.1
+               && rms (left, duration + 2, n) < 1e-6 && sampler.activeVoices() == 0,
+               "Repitch at %.2fx plays exactly to the slice boundary", speed);
+    }
+}
+
+static void testReverseBoundaries()
+{
+    auto audio = std::make_shared<Stereo> (*tone (200.0, 0.1));
+    // Only the neighbouring material has energy. A reverse fractional read must stay silent.
+    const int a = 240, b = 420;
+    for (int i = a + 1; i <= b; ++i)
+        audio->l[(size_t) i] = audio->r[(size_t) i] = 0.0f;
+    Rendered rendered;
+    rendered.full = audio;
+    rendered.positionsPerSecond = kSr;
+    rendered.rate = 1.7;
+
+    PadTable pads;
+    pads.pads[0].cue = (a + 0.25) / kSr;
+    pads.pads[0].end = (b + 0.8) / kSr;
+    pads.pads[0].reverse = true;
+    pads.pads[0].mode = PadMode::Loop;
+    resolveEnds (pads, 0.1);
+
+    Sampler sampler;
+    sampler.prepare (kSr);
+    Context c;
+    c.pads = &pads;
+    c.rendered = &rendered;
+    float left[512] {}, right[512] {};
+    sampler.noteOn (kFirstPadNote, 1.0f, c);
+    sampler.render (left, right, 512, c);
+    CHECK (sampler.activeVoices() == 1, "reverse loop continues after several wraps");
+    for (float frame : left)
+        if (std::abs (frame) > 1e-7f)
+        {
+            CHECK (false, "reverse interpolation read outside the slice");
+            break;
+        }
+    sampler.noteOff (kFirstPadNote);
+    sampler.render (left, right, 512, c);
+    CHECK (sampler.activeVoices() == 0, "reverse loop releases");
+}
+
 // Note identity is channel + note, and CC64 sustains until the pedal comes up (audit #6, #7).
 static void testNoteIdentityAndSustain()
 {
@@ -500,6 +575,10 @@ int main()
     testRendererPublishes();
     std::printf ("-- testPads\n");
     testPads();
+    std::printf ("-- testRepitchSpeed\n");
+    testRepitchSpeed();
+    std::printf ("-- testReverseBoundaries\n");
+    testReverseBoundaries();
     std::printf ("-- testNoteIdentityAndSustain\n");
     testNoteIdentityAndSustain();
     std::printf (failures == 0 ? "sampler_test: all passed\n" : "sampler_test: %d failure(s)\n", failures);

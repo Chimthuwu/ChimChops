@@ -181,6 +181,108 @@ static void reopen (FlayrChopProcessor& from, FlayrChopProcessor& to)
     to.setStateInformation (mb.getData(), (int) mb.getSize());
 }
 
+static void testSliceWorkflow (const juce::File& wav)
+{
+    constexpr int first = 0, second = 17, empty = 47, live = 63;
+    FlayrChopProcessor proc;
+    proc.prepareToPlay (48000.0, 256);
+    const auto old = projectState (wav);
+    proc.setStateInformation (old.getData(), (int) old.getSize());
+    const bool loaded = waitLoaded (proc);
+    CHECK (loaded, "slice workflow: project did not load");
+    if (! loaded)
+        return;
+
+    CHECK (! proc.getPad (first).reverse && ! proc.getPad (second).reverse, "older pads play forward");
+    CHECK (! proc.getPad (first).repitch && ! proc.getPad (second).repitch, "older pads retain Stretch mode");
+    proc.select (empty, false);
+    CHECK (proc.selectedPad == empty && ! proc.getPad (empty).hasCue(), "selecting an empty pad leaves it empty");
+    CHECK (! proc.reverseSlices ({ empty, -1, chop::kNumPads }), "reverse ignores empty and invalid pads");
+
+    proc.setPlayhead (2.0);
+    proc.createSliceAtPlayhead (empty);
+    proc.setPlayhead (2.2);
+    proc.createSliceAtPlayhead (empty);
+    CHECK (near (proc.getPad (empty).cue, 2.0), "create at playhead adds only one slice and preserves it on a repeated request");
+
+    constexpr int rangePad = 49;
+    proc.assignSliceRange (rangePad, 3.5, 4.25);
+    CHECK (near (proc.getPad (rangePad).cue, 3.5) && near (proc.padEnd (rangePad), 4.25),
+           "range assignment stores both boundaries");
+
+    juce::AudioBuffer<float> audio (2, 256);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, proc.getPadNote (live), (juce::uint8) 100), 0);
+    proc.processBlock (audio, midi);
+    pump (0.15);
+    CHECK (near (proc.getPad (live).cue, 2.2), "a MIDI hit still creates a cue at the playhead");
+
+    CHECK (proc.reverseSlices ({ first, second, 48 }), "reverse edits populated slices");
+    CHECK (proc.getPad (first).reverse && proc.getPad (second).reverse
+           && ! proc.getPad (empty).reverse && ! proc.getPad (48).reverse, "reverse only updates eligible targets");
+    CHECK (proc.undo() && ! proc.getPad (first).reverse && ! proc.getPad (second).reverse, "one undo reverses the batch");
+    CHECK (proc.redo() && proc.getPad (first).reverse && proc.getPad (second).reverse, "one redo restores the batch");
+
+    proc.setPadNote (second, 112);
+    CHECK (proc.getPadNote (second) == 112, "test pad has a custom MIDI note");
+    proc.select (first, false);
+    pump (0.25);
+    proc.triggerPadFromUI (second, true);
+    proc.processBlock (audio, midi);
+    const auto position = [&] {
+        for (const auto& v : proc.sampler.views)
+            if (v.pad.load() == second)
+                return (double) v.sourceSec.load();
+        return -1.0;
+    };
+    const auto before = position();
+    proc.processBlock (audio, midi);
+    CHECK (before > 3.0 && position() > 3.0 && position() < before,
+           "absolute pad audition addresses the remapped slice and plays it backwards");
+    CHECK (proc.bank == 0 && proc.selectedPad == first, "audition is independent of selection and keyboard bank");
+    proc.triggerPadFromUI (second, false);
+
+    auto pitchedPad = proc.getPad (second);
+    pitchedPad.keyShift = -3;
+    proc.setPad (second, pitchedPad);
+    CHECK (proc.transposeSlices ({ first, second, 48 }, 1)
+           && proc.getPad (first).keyShift == 1 && proc.getPad (second).keyShift == -2
+           && proc.getPad (48).keyShift == 0, "transpose applies relative pitch to populated targets");
+    CHECK (proc.transposeSlices ({ first, second }, -12)
+           && proc.getPad (first).keyShift == -11 && proc.getPad (second).keyShift == -14,
+           "octave transpose preserves each pad's pitch offset");
+    CHECK (proc.transposeSlices ({ first, second }, -24)
+           && proc.getPad (first).keyShift == -24 && proc.getPad (second).keyShift == -24
+           && ! proc.transposeSlices ({ first, second }, -1), "transpose clamps to the existing pitch range");
+    CHECK (proc.undo() && proc.getPad (first).keyShift == 0 && proc.getPad (second).keyShift == -3,
+           "a series of transpose steps is one undo gesture");
+
+    constexpr int noSlice = 48;
+    CHECK (proc.scaleSliceSpeed ({ first, second, noSlice }, 2.0)
+           && near (proc.getPad (first).speed(), 2.0) && near (proc.getPad (second).speed(), 2.0)
+           && near (proc.getPad (noSlice).speed(), 1.0), "double speed applies only to populated targets");
+    CHECK (proc.scaleSliceSpeed ({ second }, 0.5) && near (proc.getPad (second).speed(), 1.0),
+           "half speed is relative to the current speed");
+    CHECK (proc.toggleSliceRepitch ({ first, second, noSlice })
+           && proc.getPad (first).repitch && proc.getPad (second).repitch && ! proc.getPad (noSlice).repitch,
+           "Repitch switches the selected slices together");
+    CHECK (proc.undo() && ! proc.getPad (first).repitch && ! proc.getPad (second).repitch
+           && near (proc.getPad (first).speed(), 2.0), "undo changes Repitch without undoing speed");
+    CHECK (proc.redo() && proc.getPad (first).repitch && proc.getPad (second).repitch, "redo restores Repitch");
+
+    FlayrChopProcessor restored;
+    reopen (proc, restored);
+    CHECK (waitLoaded (restored) && restored.getPad (first).reverse && restored.getPad (second).reverse
+           && ! restored.getPad (empty).reverse, "host state round trip keeps per-pad directions");
+    CHECK (restored.getPad (first).repitch && restored.getPad (second).repitch
+           && near (restored.getPad (first).speed(), 2.0) && near (restored.getPad (second).speed(), 1.0),
+           "host state round trip remembers the independent speeds and Repitch modes");
+    CHECK (restored.scaleSliceSpeed ({ first }, 20.0) && near (restored.getPad (first).speed(), chop::Pad::maxSpeed)
+           && ! restored.scaleSliceSpeed ({ first }, 2.0), "double at the speed limit is a no-op");
+    CHECK (restored.reverseSlices ({ first, second }) && ! restored.getPad (first).reverse
+           && ! restored.getPad (second).reverse, "reverse toggles a reversed selection back to forward");
+}
+
 int main()
 {
     // Unbuffered, so a CI log that ends in a crash still shows the last section reached.
@@ -195,6 +297,7 @@ int main()
     const auto relinked = writeWav (dir.getChildFile ("moved.wav"), 5.0);
     const auto missing = dir.getChildFile ("gone/loop.wav");
 
+    testSliceWorkflow (wav);
     {
         // Missing sample: save, reopen that save, save again. Nothing may be lost.
         FlayrChopProcessor a;

@@ -12,6 +12,76 @@ constexpr float footerHeight = 18.0f;
 } // namespace
 
 //==============================================================================
+Waveform::Waveform (FlayrChopProcessor& p) : proc (p)
+{
+    setWantsKeyboardFocus (true);
+    setTitle ("Waveform and slice editor");
+    setDescription ("Shift-drag to select a range. Alt-drag a slice to an empty pad. Enter auditions the selected slice."
+                    " Shift and F10 opens actions at the playhead.");
+}
+
+Waveform::~Waveform()
+{
+    timerCallback();
+}
+
+void Waveform::timerCallback()
+{
+    stopTimer();
+    if (auditionPad >= 0)
+        proc.triggerPadFromUI (auditionPad, false);
+    auditionPad = -1;
+}
+
+void Waveform::audition (int pad)
+{
+    if (! proc.getPad (pad).hasCue())
+        return;
+    timerCallback();
+    proc.select (pad, false);
+    auditionPad = pad;
+    proc.triggerPadFromUI (pad, true);
+    startTimer (250);
+}
+
+void Waveform::clearRange()
+{
+    range = {};
+    rangeAnchor = -1.0;
+    invalidateBase();
+}
+
+void Waveform::assignRange (int pad)
+{
+    if (! hasRange())
+        return;
+    proc.assignSliceRange (pad, range.getStart(), range.getEnd());
+    if (onSelectionChanged) onSelectionChanged();
+}
+
+bool Waveform::keyPressed (const juce::KeyPress& key)
+{
+    if (key.getKeyCode() == juce::KeyPress::F10Key && key.getModifiers().isShiftDown())
+    {
+        if (proc.hasSample())
+            showMenu (proc.getPlayhead(), proc.selectedPad, false);
+        return true;
+    }
+    if (key.getKeyCode() == juce::KeyPress::returnKey && proc.getPad (proc.selectedPad).hasCue())
+    {
+        if (! isTimerRunning())
+            audition (proc.selectedPad);
+        return true;
+    }
+    if (key == juce::KeyPress::escapeKey && (hasRange() || rangeAnchor >= 0.0))
+    {
+        clearRange();
+        if (onSelectionChanged) onSelectionChanged();
+        return true;
+    }
+    return false;
+}
+
 double Waveform::timeAt (float x) const { return viewStart + (double) x / juce::jmax (1, getWidth()) * viewLen; }
 float Waveform::xAt (double t) const { return (float) ((t - viewStart) / juce::jmax (1e-9, viewLen) * getWidth()); }
 
@@ -76,7 +146,7 @@ int Waveform::flagAt (juce::Point<float> p) const
             d = std::abs (p.x - (x + 11.0f)) * 0.5f;
         else if (std::abs (p.x - x) <= 5.0f)
             d = std::abs (p.x - x);
-        if (! inBank)
+        if (! inBank && i != proc.selectedPad)
             d += 3.0f;
         if (d < bestD)
         {
@@ -108,7 +178,8 @@ void Waveform::drawCueFlags (juce::Graphics& g, bool inBankPass)
     for (int i = 0; i < kNumPads; ++i)
     {
         const bool inBank = i / kPadsPerBank == proc.bank;
-        if (inBank != inBankPass)
+        const bool active = i == sel || proc.isSelected (i);
+        if ((inBank || active) != inBankPass)
             continue;
         auto pad = proc.getPad (i);
         if (i == draggingPad)
@@ -120,13 +191,12 @@ void Waveform::drawCueFlags (juce::Graphics& g, bool inBankPass)
             continue;
 
         const auto tint = proc.theme.padColour (i);
-        const bool active = inBank && (i == sel || proc.isSelected (i));
-        const float a = inBank ? (active ? 1.0f : 0.55f) : 0.16f;
+        const float a = active ? 1.0f : (inBank ? 0.55f : 0.16f);
 
-        g.setColour (tint.withAlpha (inBank ? (active ? 0.95f : 0.55f) : 0.22f));
+        g.setColour (tint.withAlpha (active ? 0.95f : (inBank ? 0.55f : 0.22f)));
         g.fillRect (x, 0.0f, active ? 1.8f : 1.0f, (float) getHeight());
 
-        if (! inBank)
+        if (! (inBank || active))
             continue;
 
         const juce::Rectangle<float> flag (x, 3.0f, 24.0f, flagHeight);
@@ -248,7 +318,7 @@ void Waveform::paintBase (juce::Graphics& g)
             const auto laneTop = top + laneH * (float) i;
             const float laneMid = laneTop + laneH * 0.5f;
             const float laneAmp = laneH * 0.42f * displayGain;
-            const auto base = proc.theme.stemColour (proc.getStemNames()[i], i);
+            const auto laneColour = proc.theme.stemColour (proc.getStemNames()[i], i);
             const bool muted = proc.apvts.getRawParameterValue (FlayrChopProcessor::stemMuteId (i))->load() > 0.5f;
             const bool solo = proc.apvts.getRawParameterValue (FlayrChopProcessor::stemSoloId (i))->load() > 0.5f;
 
@@ -271,7 +341,7 @@ void Waveform::paintBase (juce::Graphics& g)
                     mx = juce::jmax (mx, env.mx[(size_t) k]);
                 }
                 const float peak = juce::jlimit (0.0f, 1.0f, juce::jmax (std::abs (mn), std::abs (mx)));
-                auto c = base.interpolatedWith (
+                auto c = laneColour.interpolatedWith (
                     proc.theme.waveformAt ((float) x / juce::jmax (1.0f, (float) getWidth() - 1.0f)), 0.24f);
                 if (solo)
                     c = c.brighter (0.18f);
@@ -290,7 +360,7 @@ void Waveform::paintBase (juce::Graphics& g)
             const auto nameArea = juce::Rectangle<int> (7, (int) (laneTop + laneH * 0.5f) - 6, 62, 12);
             g.setColour (surfaceSunken.withAlpha (0.75f));
             g.fillRoundedRectangle (nameArea.toFloat(), 2.0f);
-            g.setColour (base.withAlpha (muted ? 0.55f : 0.95f));
+            g.setColour (laneColour.withAlpha (muted ? 0.55f : 0.95f));
             g.setFont (font (8.5f, true));
             g.drawText (proc.getStemNames()[i].toUpperCase(), nameArea.reduced (4, 0),
                         juce::Justification::centredLeft, false);
@@ -367,6 +437,20 @@ void Waveform::paintBase (juce::Graphics& g)
     drawCueFlags (g, false);
     drawCueFlags (g, true);
 
+    if (hasRange())
+    {
+        const float w = b.getWidth();
+        const float left = juce::jlimit (0.0f, w, xAt (range.getStart()));
+        const float right = juce::jlimit (0.0f, w, xAt (range.getEnd()));
+        g.setColour (text.withAlpha (0.12f));
+        g.fillRect (left, top, right - left, bottom - top);
+        g.setColour (text.withAlpha (0.8f));
+        if (left > 0.0f)
+            g.fillRect (left, top, 1.0f, bottom - top);
+        if (right < w)
+            g.fillRect (right, top, 1.0f, bottom - top);
+    }
+
     // Slice end handles.
     for (int i : selection)
     {
@@ -387,7 +471,11 @@ void Waveform::paintBase (juce::Graphics& g)
                 getLocalBounds().removeFromBottom (16).reduced (8, 0), juce::Justification::bottomRight);
     g.setFont (font (9.0f, true));
     g.setColour (dim.withAlpha (0.8f));
-    g.drawText ("BARS", getLocalBounds().removeFromBottom (16).reduced (8, 0), juce::Justification::bottomLeft);
+    auto footer = getLocalBounds().removeFromBottom (16).reduced (8, 0);
+    g.drawText ("BARS", footer, juce::Justification::bottomLeft);
+    g.drawText (hasRange() ? "RANGE  " + timeString (range.getStart()) + " - " + timeString (range.getEnd())
+                           : juce::String ("Shift-drag to select a range  /  Alt-drag to copy a slice"),
+                footer, juce::Justification::centred);
 }
 
 void Waveform::rebuildCacheIfNeeded()
@@ -485,35 +573,82 @@ void Waveform::mouseMove (const juce::MouseEvent& e)
     setMouseCursor (f >= 0 || h >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
 }
 
+void Waveform::showMenu (double t, int target, bool atPointer)
+{
+    const int sel = target >= 0 ? target : proc.selectedPad;
+    const auto slice = proc.getPad (sel);
+    if (target >= 0 && slice.hasCue())
+    {
+        proc.select (sel, false, true);
+    }
+
+    juce::PopupMenu m;
+    const int empty = proc.firstEmptyPad (proc.bank);
+    if (target >= 0 && slice.hasCue())
+    {
+        m.addItem (7, "Reverse " + padLabel (sel) + " (R for selection)", true, slice.reverse);
+        m.addItem (8, "Audition " + padLabel (sel));
+        m.addSeparator();
+    }
+    m.addItem (1, empty >= 0 ? "Add cue here (" + padLabel (empty) + ")" : "Add cue (all pads used)", empty >= 0);
+    m.addItem (2, "Move " + padLabel (sel) + " cue here");
+    m.addItem (3, "Set " + padLabel (sel) + " end here", slice.hasCue() && t > slice.cue);
+    m.addItem (4, "Clear " + padLabel (sel) + " end", slice.end >= 0.0);
+    m.addSeparator();
+    m.addItem (9, "Mark range start here");
+    m.addItem (10, "Mark range end here", rangeAnchor >= 0.0);
+    m.addItem (11, "Clear range", hasRange() || rangeAnchor >= 0.0);
+    m.addItem (5, "Zoom to fit");
+    m.addSeparator();
+    m.addItem (6, "Delete " + padLabel (sel), slice.hasCue());
+
+    auto options = juce::PopupMenu::Options().withTargetComponent (this);
+    if (atPointer)
+        options = options.withMousePosition();
+    m.showMenuAsync (options, [wave = juce::Component::SafePointer<Waveform> (this),
+                               sampleId = proc.getSample(), t, sel, empty] (int r) {
+        if (wave == nullptr || r == 0 || wave->proc.getSample() != sampleId)
+            return;
+        auto& proc = wave->proc;
+        if (r == 1 && empty >= 0 && ! proc.getPad (empty).hasCue())
+        {
+            proc.setCue (empty, t);
+            proc.select (empty, false);
+        }
+        if (r == 2) proc.setCue (sel, t);
+        if (r == 3) proc.setEnd (sel, t);
+        if (r == 4) proc.setEnd (sel, -1.0);
+        if (r == 5) wave->resetView();
+        if (r == 6) proc.deletePads ({ sel });
+        if (r == 7) proc.reverseSlices ({ sel });
+        if (r == 8) wave->audition (sel);
+        if (r == 9) { wave->clearRange(); wave->rangeAnchor = t; }
+        if (r == 10) wave->range = { juce::jmin (wave->rangeAnchor, t), juce::jmax (wave->rangeAnchor, t) };
+        if (r == 11) wave->clearRange();
+        if (wave->onSelectionChanged) wave->onSelectionChanged();
+        wave->invalidateBase();
+    });
+}
+
 void Waveform::mouseDown (const juce::MouseEvent& e)
 {
-    if (proc.getSample() == nullptr)
+    if (! proc.hasSample())
         return;
-    const double t = timeAt (e.position.x);
+    grabKeyboardFocus();
+    const double t = juce::jlimit (0.0, proc.getSample()->lengthSec(), timeAt (e.position.x));
+    const int flag = flagAt (e.position);
+    const int target = flag >= 0 ? flag : proc.padAtTime (t);
     if (e.mods.isPopupMenu())
     {
-        juce::PopupMenu m;
-        const int sel = proc.selectedPad;
-        const int empty = proc.firstEmptyPad (proc.bank);
-        m.addItem (1, empty >= 0 ? "Add cue here (" + padLabel (empty) + ")" : "Add cue (all pads used)", empty >= 0);
-        m.addItem (2, "Move " + padLabel (sel) + " cue here");
-        m.addItem (3, "Set " + padLabel (sel) + " end here", proc.getPad (sel).hasCue() && t > proc.getPad (sel).cue);
-        m.addItem (4, "Clear " + padLabel (sel) + " end", proc.getPad (sel).end >= 0.0);
-        m.addItem (6, "Delete " + padLabel (sel), proc.getPad (sel).hasCue());
-        m.addSeparator();
-        m.addItem (5, "Zoom to fit");
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
-                         [this, t, sel, empty] (int r) {
-            if (r == 1 && empty >= 0) { proc.setCue (empty, t); proc.select (empty, false); }
-            if (r == 2) proc.setCue (sel, t);
-            if (r == 3) proc.setEnd (sel, t);
-            if (r == 4) proc.setEnd (sel, -1.0);
-            if (r == 5) resetView();
-            if (r == 6) proc.deletePads ({ sel });
-            if (onSelectionChanged) onSelectionChanged();
-            invalidateBase();
-            repaint();
-        });
+        showMenu (t, target, true);
+        return;
+    }
+    if (! e.mods.isLeftButtonDown())
+        return;
+    if (e.mods.isAltDown() && target >= 0)
+    {
+        copyingPad = target;
+        movedSinceDown = false;
         return;
     }
 
@@ -521,18 +656,19 @@ void Waveform::mouseDown (const juce::MouseEvent& e)
     movedSinceDown = false;
     creating = false;
     draggingEnd = endHandleAt (e.position);
-    draggingPad = draggingEnd >= 0 ? -1 : flagAt (e.position);
+    draggingPad = draggingEnd >= 0 ? -1 : flag;
+    selectingRange = e.mods.isShiftDown() && draggingPad < 0 && draggingEnd < 0;
     if (draggingEnd >= 0)
     {
         dragTime = proc.padEnd (draggingEnd);
+        proc.select (draggingEnd, false, true);
+        if (onSelectionChanged) onSelectionChanged();
         return;
     }
     if (draggingPad >= 0)
     {
         dragTime = proc.getPad (draggingPad).cue;
-        if (! proc.isSelected (draggingPad) || ! e.mods.isShiftDown())
-            proc.select (draggingPad, e.mods.isShiftDown());
-        proc.bank = draggingPad / kPadsPerBank;
+        proc.select (draggingPad, e.mods.isShiftDown());
         if (onSelectionChanged) onSelectionChanged();
         invalidateBase();
     }
@@ -540,11 +676,28 @@ void Waveform::mouseDown (const juce::MouseEvent& e)
 
 void Waveform::mouseDrag (const juce::MouseEvent& e)
 {
-    if (proc.getSample() == nullptr || e.mods.isPopupMenu())
+    if (! proc.hasSample() || e.mods.isPopupMenu() || ! e.mods.isLeftButtonDown())
         return;
     if (e.getDistanceFromDragStart() > 3)
         movedSinceDown = true;
     const double t = juce::jlimit (0.0, proc.getSample()->lengthSec(), timeAt (e.position.x));
+
+    if (copyingPad >= 0)
+    {
+        const int pad = findDropTarget ? findDropTarget (e.getScreenPosition()) : -1;
+        if (onHoverPad) onHoverPad (pad >= 0 && ! proc.getPad (pad).hasCue() ? pad : -1);
+        return;
+    }
+    if (selectingRange)
+    {
+        if (movedSinceDown)
+        {
+            rangeAnchor = downTime;
+            range = { juce::jmin (downTime, t), juce::jmax (downTime, t) };
+            invalidateBase();
+        }
+        return;
+    }
 
     if (draggingEnd >= 0 || draggingPad >= 0)
     {
@@ -565,7 +718,6 @@ void Waveform::mouseDrag (const juce::MouseEvent& e)
             draggingPad = empty;
             proc.setCue (empty, downTime);
             proc.select (empty, false);
-            proc.bank = empty / kPadsPerBank;
             dragTime = t;
             if (onSelectionChanged) onSelectionChanged();
             invalidateBase();
@@ -575,9 +727,38 @@ void Waveform::mouseDrag (const juce::MouseEvent& e)
 
 void Waveform::mouseUp (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+        return;
+    if (copyingPad >= 0)
+    {
+        const int source = std::exchange (copyingPad, -1);
+        const int pad = movedSinceDown && findDropTarget ? findDropTarget (e.getScreenPosition()) : -1;
+        if (onHoverPad) onHoverPad (-1);
+        if (pad >= 0 && ! proc.getPad (pad).hasCue() && proc.getPad (source).hasCue())
+        {
+            auto slice = proc.getPad (source);
+            slice.end = proc.padEnd (source);
+            proc.setPad (pad, slice, "Copy waveform slice");
+            proc.select (pad, false);
+            if (onSelectionChanged) onSelectionChanged();
+        }
+        else if (! movedSinceDown)
+            audition (source);
+        return;
+    }
+    if (selectingRange)
+    {
+        selectingRange = false;
+        if (movedSinceDown)
+        {
+            if (onSelectionChanged) onSelectionChanged();
+            return;
+        }
+    }
     if (draggingEnd >= 0)
     {
-        proc.setEnd (draggingEnd, dragTime);
+        if (movedSinceDown)
+            proc.setEnd (draggingEnd, dragTime);
         draggingEnd = -1;
     }
     else if (draggingPad >= 0)
@@ -594,7 +775,6 @@ void Waveform::mouseUp (const juce::MouseEvent& e)
         if (p >= 0 && ! e.mods.isShiftDown())
         {
             proc.select (p, false);
-            proc.bank = p / kPadsPerBank;
         }
         if (onSelectionChanged) onSelectionChanged();
     }
@@ -604,14 +784,14 @@ void Waveform::mouseUp (const juce::MouseEvent& e)
 
 void Waveform::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (proc.getSample() == nullptr || flagAt (e.position) >= 0)
+    if (proc.getSample() == nullptr || e.mods.isPopupMenu() || e.mods.isShiftDown() || e.mods.isAltDown()
+        || flagAt (e.position) >= 0)
         return;
     const int empty = proc.firstEmptyPad (proc.bank);
     if (empty < 0)
         return;
     proc.setCue (empty, timeAt (e.position.x));
     proc.select (empty, false);
-    proc.bank = empty / kPadsPerBank;
     if (onSelectionChanged) onSelectionChanged();
     invalidateBase();
 }

@@ -79,10 +79,11 @@ juce::Colour Theme::stemColour (const juce::String& name, int index) const
     if (n.contains ("vocal")) return stemColours[0];
     if (n.contains ("drum")) return stemColours[1];
     if (n.contains ("bass")) return stemColours[2];
-    if (n.contains ("guitar")) return stemColours[3];
+    if (n.contains ("guitar") || n == "music" || n.contains ("melod")) return stemColours[3];
     if (n.contains ("piano")) return stemColours[4];
-    if (n.contains ("other") || n.contains ("melod")) return stemColours[5];
-    return padColour (index * 3);
+    if (n.contains ("other")) return stemColours[5];
+    juce::ignoreUnused (index);
+    return textMid;
 }
 
 juce::Colour Theme::waveformAt (float t) const
@@ -501,6 +502,33 @@ void LookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool isButtonDo
     arrow.addTriangle (cx - 4.0f, cy - 2.0f, cx + 4.0f, cy - 2.0f, cx, cy + 3.0f);
     g.setColour (dim);
     g.fillPath (arrow);
+}
+
+void LookAndFeel::drawDocumentWindowTitleBar (juce::DocumentWindow& window, juce::Graphics& g,
+                                              int width, int height, int titleX, int titleWidth,
+                                              const juce::Image*, bool leftAligned)
+{
+    g.fillAll (theme != nullptr ? theme->panel() : surface);
+    g.setColour (theme != nullptr ? theme->border() : line);
+    g.drawHorizontalLine (height - 1, 0.0f, (float) width);
+    g.setColour (window.isActiveWindow() ? text : textMid);
+    g.setFont (font (textSmall + 1.0f, true));
+    g.drawText (window.getName(), juce::Rectangle<int> (titleX + 9, 0, juce::jmax (0, titleWidth - 18), height),
+                leftAligned ? juce::Justification::centredLeft : juce::Justification::centred, true);
+}
+
+juce::Button* LookAndFeel::createDocumentWindowButton (int buttonType)
+{
+    if (buttonType != juce::DocumentWindow::closeButton)
+        return LookAndFeel_V4::createDocumentWindowButton (buttonType);
+    auto* close = new juce::ShapeButton ("Close", textMid, text, danger);
+    juce::Path cross;
+    cross.addLineSegment ({ 0.0f, 0.0f, 10.0f, 10.0f }, 1.4f);
+    cross.addLineSegment ({ 10.0f, 0.0f, 0.0f, 10.0f }, 1.4f);
+    close->setShape (cross, false, true, false);
+    close->setBorderSize ({ 7, 7, 7, 7 });
+    close->setTooltip ("Close and reattach bank");
+    return close;
 }
 
 juce::Font LookAndFeel::getTextButtonFont (juce::TextButton&, int)

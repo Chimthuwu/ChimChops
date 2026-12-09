@@ -36,11 +36,11 @@ inline const juce::Colour danger       { 0xffff647c };
 
 // Semantic stem identities, before the appearance settings are applied.
 inline const juce::Colour stemVocalsBase { 0xffff6f9c };
-inline const juce::Colour stemDrumsBase  { 0xfff0b457 };
+inline const juce::Colour stemDrumsBase  { 0xffe7c654 };
 inline const juce::Colour stemBassBase   { 0xff6f8dff };
 inline const juce::Colour stemGuitarBase { 0xff8fd06a };
 inline const juce::Colour stemPianoBase  { 0xffb58cff };
-inline const juce::Colour stemOtherBase  { 0xff3ce6c5 };
+inline const juce::Colour stemOtherBase  { 0xffe6916e };
 
 // Type scale, from quiet metadata up to the transport readout.
 constexpr float textMicro   = 9.0f;  // group captions
@@ -174,6 +174,9 @@ public:
                            juce::Slider::SliderStyle, juce::Slider&) override;
     void drawComboBox (juce::Graphics&, int w, int h, bool isButtonDown, int buttonX, int buttonY,
                        int buttonW, int buttonH, juce::ComboBox&) override;
+    void drawDocumentWindowTitleBar (juce::DocumentWindow&, juce::Graphics&, int width, int height,
+                                     int titleX, int titleWidth, const juce::Image*, bool leftAligned) override;
+    juce::Button* createDocumentWindowButton (int buttonType) override;
     juce::Font getTextButtonFont (juce::TextButton&, int height) override;
     juce::Font getComboBoxFont (juce::ComboBox&) override { return font (textSmall + 0.5f); }
     juce::Font getPopupMenuFont() override { return font (textSmall + 0.5f); }

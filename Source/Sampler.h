@@ -47,8 +47,11 @@ struct Pad
     double end = -1.0;      // seconds; negative = runs to the next cue
     float gainDb = 0.0f;
     float pan = 0.0f;       // -1..1
+    static constexpr float maxKeyShift = 24.0f;
     float keyShift = 0.0f;  // per-pad key in semitones, time kept (rendered with HQ Stretch)
-    float stretch = 0.0f;   // per-pad length change in percent (-75 .. +300), pitch kept
+    static constexpr double minSpeed = 0.25, maxSpeed = 4.0;
+    float stretch = 0.0f;   // per-pad length change in percent (-75 .. +300)
+    bool repitch = false; // vary the playback rate instead of stretching the slice
     float filter = 0.0f;    // per-pad filter: -1 low-pass .. 0 off .. +1 high-pass
     float attackMs = 1.0f;
     float releaseMs = 40.0f;
@@ -59,7 +62,15 @@ struct Pad
     bool favorite = false;  // locked: auto-chop leaves this pad alone
 
     bool hasCue() const { return cue >= 0.0; }
-    bool needsRender() const { return std::abs (keyShift) > 1e-3f || std::abs (stretch) > 1e-3f; }
+    double lengthFactor() const { return 1.0 + (double) stretch * 0.01; }
+    double speed() const { return 1.0 / lengthFactor(); }
+    static float stretchForSpeed (double speed)
+    {
+        return (float) (100.0 * (1.0 / std::clamp (speed, minSpeed, maxSpeed) - 1.0));
+    }
+
+    float renderStretch() const { return repitch ? 0.0f : stretch; }
+    bool needsRender() const { return std::abs (keyShift) > 1e-3f || std::abs (renderStretch()) > 1e-3f; }
 };
 
 // A snapshot handed from worker / message threads to the audio thread. Every snapshot gets a
@@ -137,6 +148,7 @@ struct KeysRender
     uint32_t mask = 0;
     double startPos = 0.0, endPos = 0.0; // in Rendered positions, for the playhead
     std::array<StereoPtr, 2 * kKeysRange + 1> notes {};
+    float keyShift = 0.0f, stretch = 0.0f;
 };
 
 // Pads with their own key shift or time stretch, rendered from the source with HQ Stretch.
@@ -152,7 +164,7 @@ struct PadRender
     bool matches (const Pad& p, double endSec, uint64_t gen) const
     {
         return buf != nullptr && renderedGen == gen && std::abs (cue - p.cue) < 1e-9 && std::abs (end - endSec) < 1e-9
-               && std::abs (keyShift - p.keyShift) < 1e-4f && std::abs (stretch - p.stretch) < 1e-4f && mask == p.stemMask;
+               && std::abs (keyShift - p.keyShift) < 1e-4f && std::abs (stretch - p.renderStretch()) < 1e-4f && mask == p.stemMask;
     }
 };
 
@@ -286,7 +298,7 @@ public:
         filterSmoothed = 0.0f;
     }
 
-    void noteOn (int note, float velocity, const Context& c, int channel = 1)
+    void noteOn (int note, float velocity, const Context& c, int channel = 1, int padOverride = -1)
     {
         if (c.rendered == nullptr || c.pads == nullptr || c.rendered->length() == 0)
             return;
@@ -304,6 +316,8 @@ public:
             if (! c.pads->hasNoteMap && note >= kFirstPadNote && note < kFirstPadNote + kNumPads)
                 pad = note - kFirstPadNote;
         }
+        if (padOverride >= 0)
+            pad = padOverride;
         if (pad < 0 || pad >= kNumPads)
             return;
         const auto& p = c.pads->pads[(size_t) pad];
@@ -372,7 +386,8 @@ public:
             const int idx = (int) std::lround (keysSemis) + kKeysRange;
             const auto* k = c.keys;
             const bool ready = k != nullptr && k->pad == pad && k->renderedGen == r.gen && idx >= 0
-                               && idx < (int) k->notes.size() && k->notes[(size_t) idx] != nullptr;
+                               && idx < (int) k->notes.size() && k->notes[(size_t) idx] != nullptr
+                               && k->keyShift == p.keyShift && k->stretch == p.renderStretch();
             if (ready)
             {
                 v.keys = k;
@@ -383,11 +398,13 @@ public:
             }
             else
             {
-                v.inc *= std::pow (2.0, keysSemis / 12.0); // tape-style until the render lands
+                v.inc *= std::pow (2.0, (keysSemis + p.keyShift) / 12.0); // until the render lands
             }
         }
 
-        v.pos = v.reverse ? v.endPos - 1.0 : v.startPos;
+        if (p.repitch)
+            v.inc *= p.speed();
+        v.pos = v.reverse ? std::max (v.startPos, v.endPos - 1.0) : v.startPos;
         if (v.reverse)
             v.inc = -v.inc;
 
@@ -503,7 +520,7 @@ public:
             if (! v.released)
                 rem = v.mode == PadMode::Loop
                           ? 10.0
-                          : std::max (0.0, std::abs (v.endPos - v.pos) / std::max (1e-9, std::abs (v.inc)))
+                          : std::max (0.0, std::abs ((v.reverse ? v.startPos : v.endPos) - v.pos) / std::max (1e-9, std::abs (v.inc)))
                                 / std::max (1.0, sr);
             t = std::max (t, rem + (double) v.releaseSamples / std::max (1.0, sr));
         }
@@ -693,22 +710,34 @@ private:
         const float fHz = fHigh ? 20.0f * std::pow (400.0f, fa) : 20000.0f * std::pow (1.0f / 250.0f, fa);
         const float fG = std::tan (3.14159265f * std::min (fHz, (float) sr * 0.45f) / (float) sr);
         const double edgeFade = 0.003 * sr; // de-click the end of every slice
-        const double len = (double) (single != nullptr ? single->size() : v.rendered->length());
+        const int length = single != nullptr ? single->size() : v.rendered->length();
+        // A backwards fractional read can interpolate against the previous slice at its start.
+        // Restrict its interpolation taps to this slice without changing the forward resampler.
+        const int readStart = v.reverse ? std::clamp ((int) std::ceil (v.startPos), 0, length) : 0;
+        const int readEnd = v.reverse ? std::clamp ((int) std::ceil (v.endPos), readStart, length) : length;
 
         for (int i = 0; i < n; ++i)
         {
             // Loop wraps; other modes stop at the slice edge.
             if (v.inc > 0 ? v.pos >= v.endPos : v.pos < v.startPos)
             {
-                if (v.mode == PadMode::Loop && ! v.released)
-                    v.pos += (v.inc > 0 ? -1.0 : 1.0) * (v.endPos - v.startPos);
+                if (v.mode == PadMode::Loop && ! v.released && v.endPos > v.startPos)
+                {
+                    const double span = v.endPos - v.startPos;
+                    v.pos += v.reverse ? span : -span;
+                    if (v.pos < v.startPos || v.pos >= v.endPos)
+                    {
+                        const double offset = std::fmod (v.pos - v.startPos, span);
+                        v.pos = (offset < 0.0 ? v.endPos : v.startPos) + offset;
+                    }
+                }
                 else
                 {
                     v.active = false;
                     return;
                 }
             }
-            if (v.pos < 0.0 || v.pos >= len)
+            if (v.pos < 0.0 || v.pos >= length || readStart == readEnd)
             {
                 v.active = false;
                 return;
@@ -739,8 +768,8 @@ private:
             float l = 0.0f, r = 0.0f;
             if (single != nullptr)
             {
-                l = detail::hermite (single->l.data(), single->size(), v.pos);
-                r = detail::hermite (single->r.data(), single->size(), v.pos);
+                l = detail::hermite (single->l.data() + readStart, readEnd - readStart, v.pos - readStart);
+                r = detail::hermite (single->r.data() + readStart, readEnd - readStart, v.pos - readStart);
             }
             else
             {
@@ -750,8 +779,11 @@ private:
                     if (w <= 0.0f)
                         continue;
                     const auto& st = *v.rendered->stems[(size_t) s];
-                    l += w * detail::hermite (st.l.data(), st.size(), v.pos);
-                    r += w * detail::hermite (st.r.data(), st.size(), v.pos);
+                    const int stemEnd = v.reverse ? std::min (readEnd, st.size()) : st.size();
+                    if (stemEnd <= readStart)
+                        continue;
+                    l += w * detail::hermite (st.l.data() + readStart, stemEnd - readStart, v.pos - readStart);
+                    r += w * detail::hermite (st.r.data() + readStart, stemEnd - readStart, v.pos - readStart);
                 }
             }
 
