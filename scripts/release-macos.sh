@@ -94,7 +94,7 @@ g --git-dir="$WORK/verify.git" --work-tree="$SRC" add --all --force .
     || die "$TAG's CMakeLists.txt is not version $VERSION"
 rm -rf "$WORK/mirror.git" "$WORK/verify.git"
 
-echo "==> Building Flayr Chop $VERSION (universal)"
+echo "==> Building ChimChops $VERSION (universal)"
 CMAKE="$(command -v cmake)" || die "cmake not found"
 # FetchContent's git (the JUCE download) runs sealed too: no global/system config,
 # templates, hooks, fsmonitor or attributes file.
@@ -118,16 +118,16 @@ JUCE_SRC="$(sed -n 's/^JUCE_SOURCE_DIR:STATIC=//p' "$BUILD/CMakeCache.txt")"
     || die "JUCE came from $JUCE_SRC, not from the pinned download"
 patches="$(cd "$SRC" && ls patches/*.patch | sed "s|^|$SRC/|" | paste -sd'|' -)"
 (cd "$JUCE_SRC" && "${BUILD_ENV[@]}" "$CMAKE" "-DPATCHES=$patches" -DCHECK_ONLY=ON -P "$SRC/cmake/ApplyPatch.cmake")
-STAGE="$(mktemp -d)/Flayr Chop"
+STAGE="$(mktemp -d)/ChimChops"
 mkdir -p "$STAGE" "$DIST"
 # Copies never follow a symbolic link: what's signed is exactly what the build produced.
-for item in "$ART/AU/Flayr Chop.component" "$ART/VST3/Flayr Chop.vst3"; do
+for item in "$ART/AU/ChimChops.component" "$ART/VST3/ChimChops.vst3"; do
     [[ -d "$item" && ! -L "$item" ]] || die "$item is missing or a symbolic link"
 done
-cp -RP "$ART/AU/Flayr Chop.component" "$ART/VST3/Flayr Chop.vst3" "$STAGE/"
+cp -RP "$ART/AU/ChimChops.component" "$ART/VST3/ChimChops.vst3" "$STAGE/"
 
 echo "==> Signing"
-for bundle in "$STAGE/Flayr Chop.component" "$STAGE/Flayr Chop.vst3"; do
+for bundle in "$STAGE/ChimChops.component" "$STAGE/ChimChops.vst3"; do
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$bundle"
     codesign --verify --strict --verbose=1 "$bundle"
 done
@@ -136,8 +136,8 @@ echo "==> Notarizing the plug-ins"
 ZIP="$(mktemp -d)/plugins.zip"
 ditto -c -k --keepParent "$STAGE" "$ZIP"
 xcrun notarytool submit "$ZIP" --keychain-profile "$NOTARY_PROFILE" --wait
-xcrun stapler staple "$STAGE/Flayr Chop.component"
-xcrun stapler staple "$STAGE/Flayr Chop.vst3"
+xcrun stapler staple "$STAGE/ChimChops.component"
+xcrun stapler staple "$STAGE/ChimChops.vst3"
 
 echo "==> Building the DMG"
 ln -s "/Library/Audio/Plug-Ins/Components" "$STAGE/Drag AU here (Logic, GarageBand)"
@@ -146,7 +146,7 @@ INSTALL_TXT="$SRC/packaging/macos/Install.txt"
 [[ -f "$INSTALL_TXT" && ! -L "$INSTALL_TXT" ]] || die "Install.txt is missing or a symlink"
 cp -P "$INSTALL_TXT" "$STAGE/Install.txt"
 rm -f "$DMG"
-hdiutil create -volname "Flayr Chop $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+hdiutil create -volname "ChimChops $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
 codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 
 echo "==> Notarizing the DMG"

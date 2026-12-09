@@ -93,7 +93,7 @@ juce::String padName (int i)
 class FlayrChopProcessor::JobThread final : private juce::Thread
 {
 public:
-    explicit JobThread (std::function<void()> fn) : juce::Thread ("Flayr Chop worker", 8 * 1024 * 1024), body (std::move (fn))
+    explicit JobThread (std::function<void()> fn) : juce::Thread ("ChimChops worker", 8 * 1024 * 1024), body (std::move (fn))
     {
         if (! startThread())
             throw std::runtime_error ("can't start the worker thread");
@@ -109,6 +109,9 @@ FlayrChopProcessor::FlayrChopProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "FlayrChop", createLayout())
 {
+    // One-time move of the old product folders (samples, stem cache, model, device settings).
+    migrateLegacyProductFolders();
+
     rawVolume = apvts.getRawParameterValue ("volume");
     rawFilter = apvts.getRawParameterValue ("filter");
     rawVelocity = apvts.getRawParameterValue ("velocity");
@@ -678,8 +681,12 @@ void FlayrChopProcessor::loadFile (const juce::File& file)
 // Restoring a project: the original path first, then its library copy. Paths from the project that
 // point at another machine, or hide where they point ('..', repeated separators, device names), are
 // never touched, not even checked for existence (see isSafeProjectPath); the user can relink by hand.
-void FlayrChopProcessor::restoreSample (const juce::String& path, const juce::String& libraryPath)
+void FlayrChopProcessor::restoreSample (const juce::String& savedPath, const juce::String& savedLibraryPath)
 {
+    // Projects saved before the rename point into Music/ChimChops; the migration moved those files
+    // to Music/ChimChops, so map the directory components before looking anything up.
+    const auto path = remapLegacyProductPath (savedPath);
+    const auto libraryPath = remapLegacyProductPath (savedLibraryPath);
     const bool absolute = juce::File::isAbsolutePath (path);
     const auto original = absolute ? juce::File (path) : juce::File();
     std::vector<juce::File> candidates;
@@ -876,7 +883,7 @@ static bool downloadModel (const std::string& path, std::atomic<float>& progress
     {
         error = "couldn't reach the model download (HTTP " + juce::String (status) + ")";
 #if JUCE_LINUX
-        error << ". Run scripts/fetch-model.sh from the Flayr Chop source to install it.";
+        error << ". Run scripts/fetch-model.sh from the ChimChops source to install it.";
 #endif
         return false;
     }
@@ -976,7 +983,7 @@ void FlayrChopProcessor::separateStems()
 #if JUCE_MAC
                         .getChildFile ("Application Support")
 #endif
-                        .getChildFile ("Flayr Chop/models")
+                        .getChildFile ("ChimChops/models")
                         .getChildFile (stems::defaultModelFileName())
                         .getFullPathName()
                         .toStdString();
@@ -1714,7 +1721,7 @@ void FlayrChopProcessor::setStateInformation (const void* data, int sizeInBytes)
     catch (...)
     {
         if (onMessageThread()) // the status belongs to the message thread
-            status = "This project's Flayr Chop state couldn't be read";
+            status = "This project's ChimChops state couldn't be read";
     }
 }
 
@@ -1758,7 +1765,7 @@ void FlayrChopProcessor::restoreState (const void* data, int sizeInBytes)
         }
         catch (...) // same as setStateInformation: never into the message loop
         {
-            status = "This project's Flayr Chop state couldn't be read";
+            status = "This project's ChimChops state couldn't be read";
         }
     });
 }

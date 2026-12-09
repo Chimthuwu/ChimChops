@@ -70,8 +70,8 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           pkg="FlayrChop-$version-Linux-x64"
           mkdir -p "dist/$pkg"
-          cp -R "build/FlayrChop_artefacts/Release/VST3/Flayr Chop.vst3" "dist/$pkg/"
-          cp -R "build/FlayrChop_artefacts/Release/LV2/Flayr Chop.lv2" "dist/$pkg/"
+          cp -R "build/FlayrChop_artefacts/Release/VST3/ChimChops.vst3" "dist/$pkg/"
+          cp -R "build/FlayrChop_artefacts/Release/LV2/ChimChops.lv2" "dist/$pkg/"
           cp packaging/linux/install.sh LICENSE "dist/$pkg/"
           tar -C dist -czf "dist/$pkg.tar.gz" "$pkg"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -109,6 +109,6 @@ jobs:
               exit 1
             fi
           else
-            gh release create "$tag" --draft --title "Flayr Chop ${tag#v}" --notes-file packaging/RELEASE_NOTES.md
+            gh release create "$tag" --draft --title "ChimChops ${tag#v}" --notes-file packaging/RELEASE_NOTES.md
           fi
           gh release upload "$tag" dist/* --clobber

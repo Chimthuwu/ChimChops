@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build tests/eval/labels.tsv for the Flayr Chop tempo/key evaluation.
+"""Build tests/eval/labels.tsv for the ChimChops tempo/key evaluation.
 
 Truth comes from three kinds of source, never from listening or from another detector:
   filename   the file name states the tempo and/or key (sample packs, bounces)

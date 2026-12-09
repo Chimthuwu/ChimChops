@@ -1,4 +1,4 @@
-# Contributing to Flayr Chop
+# Contributing to ChimChops
 
 Thanks for helping. A few notes so changes land smoothly.
 

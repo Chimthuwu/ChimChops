@@ -827,7 +827,7 @@ std::string defaultModelPath()
         base = std::filesystem::u8path(profile) / "AppData" / "Roaming";
     if (base.empty() || !base.is_absolute())
         return {};
-    base = base / "Flayr Chop" / "models";
+    base = base / "ChimChops" / "models";
 #else
     std::filesystem::path home;
     if (const char* h = std::getenv("HOME"); h && *h)
@@ -836,12 +836,12 @@ std::string defaultModelPath()
         if (const passwd* pw = getpwuid(getuid()); pw && pw->pw_dir && *pw->pw_dir)
             home = pw->pw_dir;
 #if defined(__APPLE__)
-    base = home / "Library" / "Application Support" / "Flayr Chop" / "models";
+    base = home / "Library" / "Application Support" / "ChimChops" / "models";
 #else
     if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg && std::filesystem::path(xdg).is_absolute())
-        base = std::filesystem::path(xdg) / "Flayr Chop" / "models";
+        base = std::filesystem::path(xdg) / "ChimChops" / "models";
     else
-        base = home / ".local" / "share" / "Flayr Chop" / "models";
+        base = home / ".local" / "share" / "ChimChops" / "models";
 #endif
     if (!base.is_absolute())
         return {};

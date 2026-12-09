@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary")
 
-project(FlayrChop VERSION 1.2.1)
+project(FlayrChop VERSION 1.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -96,7 +96,7 @@ juce_add_plugin(FlayrChop
     BUNDLE_ID com.flayrlabs.flayrchop
     PLUGIN_MANUFACTURER_CODE Flyr
     PLUGIN_CODE FChp
-    PRODUCT_NAME "Flayr Chop"
+    PRODUCT_NAME "ChimChops"
     DESCRIPTION "Sample chopper with stems and HQ Stretch"
     FORMATS ${FLAYR_CHOP_FORMATS}
     LV2URI "https://github.com/FlayrLabs/flayr-chop"
@@ -164,7 +164,7 @@ if(FLAYR_CHOP_BUILD_TESTS)
     target_sources(processor_state_test PRIVATE tests/processor_state_test.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(processor_state_test PRIVATE Source)
     target_compile_definitions(processor_state_test PRIVATE
-        JucePlugin_Name="Flayr Chop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(processor_state_test PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
         signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})
@@ -177,7 +177,7 @@ if(FLAYR_CHOP_BUILD_TESTS)
         target_sources(follow_midi_host_test PRIVATE tests/follow_midi_host_test.cpp ${FLAYR_CHOP_SOURCES})
         target_include_directories(follow_midi_host_test PRIVATE Source)
         target_compile_definitions(follow_midi_host_test PRIVATE
-            JucePlugin_Name="Flayr Chop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+            JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
             JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(follow_midi_host_test PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
             signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})
@@ -189,7 +189,7 @@ if(FLAYR_CHOP_BUILD_TESTS)
     target_sources(hardening_test PRIVATE tests/hardening_test.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(hardening_test PRIVATE Source)
     target_compile_definitions(hardening_test PRIVATE
-        JucePlugin_Name="Flayr Chop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1
         FLAYR_CHOP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(hardening_test PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
@@ -225,7 +225,7 @@ if(FLAYR_CHOP_BUILD_TESTS)
     target_sources(FlayrChopOpenTest PRIVATE tools/opentest.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(FlayrChopOpenTest PRIVATE Source)
     target_compile_definitions(FlayrChopOpenTest PRIVATE
-        JucePlugin_Name="Flayr Chop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(FlayrChopOpenTest PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
         signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})
@@ -241,7 +241,7 @@ if(FLAYR_CHOP_BUILD_TOOLS)
     target_sources(FlayrChopSnapshot PRIVATE tools/snapshot.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(FlayrChopSnapshot PRIVATE Source)
     target_compile_definitions(FlayrChopSnapshot PRIVATE
-        JucePlugin_Name="Flayr Chop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimChops" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(FlayrChopSnapshot PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
         signalsmith-stretch ${FLAYR_CHOP_STEMS_TARGET})

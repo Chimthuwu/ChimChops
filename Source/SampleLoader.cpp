@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 
 #if JUCE_MAC
@@ -255,7 +256,7 @@ juce::File sampleLibraryFolder()
 {
     if (libraryFolderOverride() != juce::File())
         return libraryFolderOverride();
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Flayr Chop").getChildFile ("Samples");
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("ChimChops").getChildFile ("Samples");
 }
 
 bool isInLibrary (const juce::File& f)
@@ -599,9 +600,105 @@ juce::File stemCacheFolder (const juce::File& audioFile)
 #if JUCE_MAC
                                                                     .getChildFile ("Application Support")
 #endif
-                                                                    .getChildFile ("Flayr Chop")
+                                                                    .getChildFile ("ChimChops")
                                                                     .getChildFile ("stems");
     return root.getChildFile (juce::String::toHexString (key.hashCode64()));
+}
+
+//==============================================================================
+namespace
+{
+juce::File appDataFolder()
+{
+    auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+#if JUCE_MAC
+    base = base.getChildFile ("Application Support");
+#endif
+    return base;
+}
+
+// Moves what is not already in the new folder and removes the old one only when it is empty, so a
+// failed move can never take a user's samples with it.
+void migrateFolder (const juce::File& from, const juce::File& to)
+{
+    if (from == to || ! from.isDirectory())
+        return;
+    to.createDirectory();
+    for (juce::RangedDirectoryIterator it (from, false, "*", juce::File::findFilesAndDirectories);
+         it != juce::RangedDirectoryIterator(); ++it)
+    {
+        const auto source = it->getFile();
+        const auto dest = to.getChildFile (source.getFileName());
+        if (! dest.exists())
+            source.moveFileTo (dest);
+    }
+    if (from.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0)
+        from.deleteRecursively();
+}
+} // namespace
+
+void migrateLegacyProductFolders()
+{
+    // Tests point the folders at a sandbox: the real user folders must stay untouched.
+    if (libraryFolderOverride() != juce::File() || stemCacheRootOverride() != juce::File())
+        return;
+
+    static std::once_flag once;
+    std::call_once (once, [] {
+        const auto music = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+        migrateFolder (music.getChildFile ("Flayr Chop"), music.getChildFile ("ChimChops"));
+
+        const auto appData = appDataFolder();
+        migrateFolder (appData.getChildFile ("Flayr Chop"), appData.getChildFile ("ChimChops"));
+
+        // Linux model downloads went under ~/.local/share.
+        const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory);
+        migrateFolder (home.getChildFile (".local/share/Flayr Chop"),
+                       home.getChildFile (".local/share/ChimChops"));
+
+        // The standalone remembers its audio device in <product>.settings; the folder move brings the
+        // old file along under its old name, so rename it to what the new build looks for.
+        const auto leftover = appData.getChildFile ("ChimChops/Flayr Chop.settings");
+        const auto target = appData.getChildFile ("ChimChops/ChimChops.settings");
+        if (leftover.existsAsFile() && ! target.existsAsFile())
+            leftover.moveFileTo (target);
+    });
+}
+
+juce::String remapLegacyProductPath (const juce::String& path)
+{
+    if (! path.containsIgnoreCase ("Flayr Chop"))
+        return path;
+
+    // Never rewrite a path the loader would reject (rebuilding it would fold away the ".." the
+    // safety check looks for), and never rewrite one that still exists: the migration may not have
+    // run yet, and a project may legitimately point at a folder that keeps the old name.
+    if (! isSafeProjectPath (path))
+        return path;
+    if (juce::File (path).existsAsFile())
+        return path;
+
+    // Rebuild the path from its parts, renaming only directory components: the file name is left
+    // alone so a track called "Flayr Chop.wav" still resolves.
+    juce::Array<juce::String> parts;
+    for (auto f = juce::File (path);; f = f.getParentDirectory())
+    {
+        const bool root = f == f.getParentDirectory();
+        parts.insert (0, root ? f.getFullPathName() : f.getFileName());
+        if (root)
+            break;
+    }
+    if (parts.isEmpty())
+        return path;
+
+    juce::File rebuilt (parts[0]);
+    for (int i = 1; i < parts.size(); ++i)
+    {
+        const bool last = i == parts.size() - 1;
+        rebuilt = rebuilt.getChildFile (! last && parts[i].equalsIgnoreCase ("Flayr Chop") ? juce::String ("ChimChops")
+                                                                                           : parts[i]);
+    }
+    return rebuilt.existsAsFile() ? rebuilt.getFullPathName() : path;
 }
 
 bool loadCachedStems (const juce::File& audioFile, int expectedLength, std::vector<StereoPtr>& stems,

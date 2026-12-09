@@ -123,7 +123,7 @@ void testResampler()
 void testHelpers(const std::filesystem::path& tmp)
 {
     const std::string p = chop::stems::defaultModelPath();
-    check(p.find("Flayr Chop") != std::string::npos &&
+    check(p.find("ChimChops") != std::string::npos &&
               p.size() > std::string(chop::stems::defaultModelFileName()).size() &&
               p.compare(p.size() - std::string(chop::stems::defaultModelFileName()).size(), std::string::npos,
                         chop::stems::defaultModelFileName()) == 0,

@@ -1,13 +1,13 @@
-# Flayr Chop
+# ChimChops
 
-Free, open-source sample chopper for your DAW. Drop in any track and Flayr Chop finds its tempo
+Free, open-source sample chopper for your DAW. Drop in any track and ChimChops finds its tempo
 and key, chops it onto pads, and lets you play it in any key at any tempo. It splits the track
 into stems (vocals, drums, bass and more) on your own computer, and every pad can play just the
 stems you want.
 
 **AU and VST3 on macOS, VST3 on Windows, VST3 and LV2 on Linux.**
 
-![Flayr Chop](docs/main.png)
+![ChimChops](docs/main.png)
 
 ## What it does
 
@@ -24,7 +24,7 @@ stems you want.
   globally, and choose which stems each pad plays: an acapella on one pad and the drums of the
   same bar on the next.
 - **HQ Stretch.** Change key and tempo independently with high-quality stretching. Pick a
-  target key by name (with key-wheel codes like 8A) and Flayr Chop takes the shortest route there. Host
+  target key by name (with key-wheel codes like 8A) and ChimChops takes the shortest route there. Host
   Sync follows your session tempo and knows about half and double time, so a 90 BPM loop in a
   180 BPM session isn't stretched to twice its speed. **FORMANT** keeps vocals sounding natural
   when shifted. Switch HQ Stretch off for tape-style speed and pitch together.
@@ -47,8 +47,8 @@ Grab the latest version from **[Releases](https://github.com/FlayrLabs/flayr-cho
 
 ### Mac
 1. Open the DMG.
-2. Drag **Flayr Chop.component** onto **Drag AU here** and **Flayr Chop.vst3** onto **Drag VST3 here**.
-3. Restart your DAW. Flayr Chop is an instrument: load it on a software instrument / MIDI track.
+2. Drag **ChimChops.component** onto **Drag AU here** and **ChimChops.vst3** onto **Drag VST3 here**.
+3. Restart your DAW. ChimChops is an instrument: load it on a software instrument / MIDI track.
 
 ### Windows
 Run the installer. It puts the plug-in in `C:\Program Files\Common Files\VST3`.
@@ -61,7 +61,7 @@ cd FlayrChop-*-Linux-x64 && ./install.sh     # installs to ~/.vst3 and ~/.lv2
 
 ### The stem model
 
-The first time you press **SEPARATE STEMS**, Flayr Chop downloads the Demucs model (84 MB, once)
+The first time you press **SEPARATE STEMS**, ChimChops downloads the Demucs model (84 MB, once)
 and checks it against a pinned SHA-256. After that everything runs offline. On Linux, or to
 install it ahead of time, run `scripts/fetch-model.sh`. Stems are cached per file, so reopening a
 project doesn't separate again.
@@ -86,26 +86,26 @@ project doesn't separate again.
 5. Set the **KEY** and **TEMPO** you want. If a detection is off (marked **?** when unsure),
    click the BPM or key for alternatives, use **/2**, **x2** or **TAP**, or type the tempo in.
 6. **Drag pads out** of the plug-in into your DAW (several at once when selected). Slices are
-   saved in `Music/Flayr Chop/Slices`, so your project keeps finding them.
+   saved in `Music/ChimChops/Slices`, so your project keeps finding them.
 
 The plug-in takes your computer keyboard while you're working in it; click your DAW to give it
 back.
 
 Projects remember the file path, cues, pad settings and detected tempo and key. Every sample you
-load also gets a copy in `Music/Flayr Chop/Samples` (a clone that takes no extra space where the
+load also gets a copy in `Music/ChimChops/Samples` (a clone that takes no extra space where the
 disk supports it, and one copy per sound however often you use it), so projects reopen even in
 hosts that only let plug-ins read a few folders, such as Logic. If both the file and its copy are
 gone, drop the file on the plug-in again to relink. Samples on network shares are never opened
 automatically when a project loads; drop them on the plug-in to relink.
 
-**Where Flayr Chop keeps files, and how to clear them.** On every platform the copies in
-`Music/Flayr Chop/Samples` stay until you delete them, and on Windows and Linux (no clones) each one
+**Where ChimChops keeps files, and how to clear them.** On every platform the copies in
+`Music/ChimChops/Samples` stay until you delete them, and on Windows and Linux (no clones) each one
 takes the full size of the sample. Projects store the copy's path, whose name is a SHA-256 checksum
 of the audio. Delete the folder whenever you like: projects whose original files are still in
 place just make a new copy the next time they load. Separated stems are cached per sample (macOS
-`~/Library/Application Support/Flayr Chop/stems`, Windows `%APPDATA%\Flayr Chop\stems`, Linux
-`~/.config/Flayr Chop/stems`) and can be deleted the same way: stems are separated again when needed.
-The stem model is in `Flayr Chop/models` (macOS `~/Library/Application Support`, Windows `%APPDATA%`,
+`~/Library/Application Support/ChimChops/stems`, Windows `%APPDATA%\ChimChops\stems`, Linux
+`~/.config/ChimChops/stems`) and can be deleted the same way: stems are separated again when needed.
+The stem model is in `ChimChops/models` (macOS `~/Library/Application Support`, Windows `%APPDATA%`,
 Linux `~/.local/share` or `$XDG_DATA_HOME`).
 
 ## Building from source

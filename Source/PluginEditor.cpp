@@ -432,7 +432,7 @@ void FlayrChopEditor::deleteSelection()
 juce::File FlayrChopEditor::slicesFolder()
 {
     // A permanent folder: DAWs reference dropped files where they are, so never use a temp folder.
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Flayr Chop").getChildFile ("Slices");
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("ChimChops").getChildFile ("Slices");
 }
 
 void FlayrChopEditor::exportDrag (const juce::MouseEvent&)

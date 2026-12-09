@@ -1,5 +1,5 @@
 ; Inno Setup script for the Windows VST3 installer.
-; iscc /DAppVersion=1.2.0 /DSourceDir=<folder containing "Flayr Chop.vst3"> FlayrChop.iss
+; iscc /DAppVersion=1.2.0 /DSourceDir=<folder containing "ChimChops.vst3"> FlayrChop.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -10,7 +10,7 @@
 
 [Setup]
 AppId={{1F97BE8F-2E2A-4DE8-8609-796383EF1612}
-AppName=Flayr Chop
+AppName=ChimChops
 AppVersion={#AppVersion}
 AppPublisher=Flayr Labs
 AppPublisherURL=https://github.com/FlayrLabs/flayr-chop
@@ -27,13 +27,13 @@ PrivilegesRequired=admin
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayName=Flayr Chop (VST3)
+UninstallDisplayName=ChimChops (VST3)
 
 [Files]
-Source: "{#SourceDir}\Flayr Chop.vst3\*"; DestDir: "{commoncf64}\VST3\Flayr Chop.vst3"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceDir}\ChimChops.vst3\*"; DestDir: "{commoncf64}\VST3\ChimChops.vst3"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{commoncf64}\VST3\Flayr Chop.vst3"
+Type: filesandordirs; Name: "{commoncf64}\VST3\ChimChops.vst3"
 
 [Messages]
-FinishedLabel=Flayr Chop is installed in Common Files\VST3. Restart your DAW or rescan plug-ins to use it.
+FinishedLabel=ChimChops is installed in Common Files\VST3. Restart your DAW or rescan plug-ins to use it.

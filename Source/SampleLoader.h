@@ -40,11 +40,21 @@ bool hasUnsafeComponents (const juce::String& path);
 // unsafe components, and not on another machine.
 bool isSafeProjectPath (const juce::String& path);
 
-// Music/Flayr Chop/Samples. Sandboxed hosts (Logic runs AUs out of process) can read here on every
+// Music/ChimChops/Samples. Sandboxed hosts (Logic runs AUs out of process) can read here on every
 // launch, unlike most places a sample is dropped from, so loaded samples get a copy here.
 juce::File sampleLibraryFolder();
-bool isInLibrary (const juce::File&); // anywhere under Music/Flayr Chop
+bool isInLibrary (const juce::File&); // anywhere under Music/ChimChops
 void setSampleLibraryFolderForTests (const juce::File&); // tests only, before any processor exists
+
+// The product was called "Flayr Chop" until 1.3. Its sample library, stem cache, model folder and
+// standalone device settings are moved to the new name once, so an update keeps everything the user
+// already had (including the downloaded model). Safe to call on every start; it does nothing once
+// migrated. Never runs when the tests have pointed the folders at their own sandbox.
+void migrateLegacyProductFolders();
+
+// A saved project may name a file under the old folder. Only whole directory components are
+// renamed, so a track actually called "Flayr Chop.wav" keeps its name.
+juce::String remapLegacyProductPath (const juce::String& path);
 
 // The library copy of a file: named by its SHA-256 plus its extension, so the same audio is stored
 // once. Links are resolved all the way and the copy is always a plain file with the data (cloned

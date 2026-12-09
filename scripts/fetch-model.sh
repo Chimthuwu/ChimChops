@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download the Demucs v4 weights used by Flayr Chop's stem separator into the
+# Download the Demucs v4 weights used by ChimChops's stem separator into the
 # folder chop::stems::defaultModelPath() reads from.
 #
 #   scripts/fetch-model.sh            # htdemucs 4-stem (default, 84 MB)
@@ -16,7 +16,7 @@
 set -euo pipefail
 
 BASE_URL="https://huggingface.co/datasets/Retrobear/demucs.cpp/resolve/main"
-# The default 4-stem model is mirrored on Flayr Chop's own releases.
+# The default 4-stem model is mirrored on ChimChops's own releases.
 MIRROR_4S="https://github.com/FlayrLabs/flayr-chop/releases/download/model-htdemucs-4s-v1"
 
 dest=""
@@ -32,11 +32,11 @@ done
 
 if [ -z "$dest" ]; then
   case "$(uname -s)" in
-    Darwin) dest="$HOME/Library/Application Support/Flayr Chop/models" ;;
+    Darwin) dest="$HOME/Library/Application Support/ChimChops/models" ;;
     MINGW*|MSYS*|CYGWIN*)
       [ -n "${APPDATA:-}" ] || { echo "APPDATA is not set" >&2; exit 1; }
-      dest="$(cygpath -u "$APPDATA" 2>/dev/null || echo "$APPDATA")/Flayr Chop/models" ;;
-    *) dest="${XDG_DATA_HOME:-$HOME/.local/share}/Flayr Chop/models" ;;
+      dest="$(cygpath -u "$APPDATA" 2>/dev/null || echo "$APPDATA")/ChimChops/models" ;;
+    *) dest="${XDG_DATA_HOME:-$HOME/.local/share}/ChimChops/models" ;;
   esac
 fi
 

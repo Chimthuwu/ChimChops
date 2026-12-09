@@ -1,4 +1,4 @@
-# Flayr Chop stem separation engine (Demucs v4 via a vendored, optimized copy
+# ChimChops stem separation engine (Demucs v4 via a vendored, optimized copy
 # of sevagh/demucs.cpp). Framework-free C++17, no JUCE.
 #
 # Defines:

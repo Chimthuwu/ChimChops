@@ -1,7 +1,7 @@
 // The VST3 plug-in as a host loads it: project states that reach JUCE's VST3 wrapper before
 // FlayrChopProcessor sees them (the "JUCEPrivateData" trailer after the plug-in's own state).
 //
-//   vst3_wrapper_test "path/to/Flayr Chop.vst3"
+//   vst3_wrapper_test "path/to/ChimChops.vst3"
 //
 // Each crafted state must return normally: a trailer whose size lies (it used to be trusted and read
 // far outside the state), a deeply nested trailer (ValueTree::readFromData recursed per level), and a

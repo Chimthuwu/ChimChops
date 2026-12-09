@@ -285,6 +285,31 @@ int main()
     }
 
     {
+        // Rename: a project saved before the product was renamed points into Music/Flayr Chop. The
+        // directory is mapped to the new name; the file name itself is never rewritten.
+        const auto legacyFile = dir.getChildFile ("Music").getChildFile ("Flayr Chop").getChildFile ("Samples")
+                                   .getChildFile ("abc").getChildFile ("loop.wav");
+        const auto migratedFile = dir.getChildFile ("Music").getChildFile ("ChimChops").getChildFile ("Samples")
+                                     .getChildFile ("abc").getChildFile ("loop.wav");
+        migratedFile.getParentDirectory().createDirectory();
+        migratedFile.replaceWithText ("x");
+        CHECK (chop::remapLegacyProductPath (legacyFile.getFullPathName()) == migratedFile.getFullPathName(),
+               "rename: legacy library path not mapped: %s",
+               chop::remapLegacyProductPath (legacyFile.getFullPathName()).toRawUTF8());
+
+        // A file that is still where the project says it is must never be rewritten.
+        legacyFile.getParentDirectory().createDirectory();
+        legacyFile.replaceWithText ("x");
+        CHECK (chop::remapLegacyProductPath (legacyFile.getFullPathName()) == legacyFile.getFullPathName(),
+               "rename: an existing legacy path must be left alone");
+
+        const auto named = dir.getChildFile ("Music").getChildFile ("ChimChops").getChildFile ("Flayr Chop.wav");
+        named.replaceWithText ("x");
+        CHECK (chop::remapLegacyProductPath (named.getFullPathName()) == named.getFullPathName(),
+               "rename: a track called Flayr Chop.wav must keep its name");
+    }
+
+    {
         // Appearance: saved in the UI state, restored on reopen, defaults for older projects, and
         // hostile values (non-finite or out of range) replaced rather than trusted.
         FlayrChopProcessor a;
