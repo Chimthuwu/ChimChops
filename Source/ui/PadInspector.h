@@ -2,6 +2,7 @@
 
 #include "Theme.h"
 #include "PluginProcessor.h"
+#include "EqEditor.h"
 
 namespace ui
 {
@@ -11,7 +12,7 @@ namespace ui
 class PadInspector : public juce::Component
 {
 public:
-    explicit PadInspector (FlayrChopProcessor&);
+    PadInspector (FlayrChopProcessor&, EqEditor&);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -19,6 +20,12 @@ public:
     void refresh();
     void setAdvancedOpen (bool shouldBeOpen);
     bool isAdvancedOpen() const { return advancedOpen; }
+
+    // The FX button swaps the level / pan / filter knobs for the pad's effects, and the pad grid
+    // (see WorkspacePanel) for its parametric EQ. Pressed again, it brings everything back.
+    bool isFxMode() const { return fxMode; }
+    void setFxMode (bool);
+    std::function<void()> onFxModeChanged;
 
     static int minimumHeightForWidth (int width);
     void setRangeAvailable (bool available);
@@ -43,7 +50,22 @@ private:
         juce::Label label;
     };
 
+    // The FX / return button: the word FX, or a return arrow while the FX are showing.
+    class FxToggle : public juce::Button
+    {
+    public:
+        FxToggle (FlayrChopProcessor& p) : juce::Button ("FX"), proc (p) {}
+        void paintButton (juce::Graphics&, bool over, bool down) override;
+        bool hasEffects = false; // this pad has an EQ or effect set
+
+    private:
+        FlayrChopProcessor& proc;
+    };
+
     void setupKnob (Knob&, const juce::String& name);
+    void setupFxKnob (Knob&, const juce::String& name, double lo, double hi, double step, const juce::String& suffix = {});
+    void editFx (const std::function<void (chop::PadFx&)>&, const juce::String& editName);
+    void layoutFx (juce::Rectangle<int>);
     void layoutKnobs (juce::Rectangle<int>);
     void updateContext();
     void editPad (const std::function<void (chop::Pad&)>&, const juce::String& editName = "Pad settings");
@@ -52,6 +74,8 @@ private:
     void setMixed (Knob&, bool);
 
     FlayrChopProcessor& proc;
+    EqEditor& eq;
+    bool fxMode = false;
     int lastStemCount = -1;
     bool updating = false;
     bool advancedOpen = true;
@@ -61,6 +85,12 @@ private:
     juce::TextButton clearBtn { "CLEAR" }, favoriteBtn { "FAVORITE" }, noteBtn { "MIDI" };
 
     Knob padGain, padPan, padFilter, padAttack, padRelease, padKey, padStretch;
+
+    FxToggle fxBtn { proc };
+    Knob fxDrive, fxCrush, fxChorus, fxDelayMix, fxDelayTime, fxDelayFeedback, fxReverbMix, fxReverbSize;
+    juce::Label outCaption;
+    juce::ComboBox padOut;
+    juce::TextButton resetFxBtn { "RESET FX" };
 
     juce::Label playbackCaption;
     juce::ComboBox padMode, padChoke;

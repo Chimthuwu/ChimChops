@@ -224,7 +224,7 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     global.onChanged = [this] { refreshAll(); };
     global.onRunChop = [this] { runChop(); };
     patternPanel.onChanged = [this] { refreshAll(); };
-    fxPanel.onChanged = [this] { refreshAll(); };
+    inspector.onFxModeChanged = [this] { workspace.setTab (workspace.getTab()); };
     patternPanel.onDragOut = [this] { dragPattern(); };
     stems.onHeightChanged = [this] { resized(); };
 
@@ -374,7 +374,6 @@ void FlayrChopEditor::refreshAll()
     inspector.refresh();
     global.refresh();
     patternPanel.refresh();
-    fxPanel.refresh();
 
     if (proc.hasSample())
     {

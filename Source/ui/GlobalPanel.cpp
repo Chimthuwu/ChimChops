@@ -15,6 +15,10 @@ GlobalPanel::GlobalPanel (FlayrChopProcessor& p) : proc (p)
     velocity.slider.setTextValueSuffix (" %");
     filter.slider.setTextValueSuffix (" %");
 
+    setupKnob (ott, "OTT", "ott");
+    ott.slider.setTextValueSuffix (" %");
+    ott.slider.setTooltip ("One-knob multiband compression: lifts the quiet parts of the lows and highs, tames only the loudest peaks. 0 % is off.");
+
     setupKnob (pitch, "PITCH", "keyShift");
     pitch.slider.setTextValueSuffix (" st");
     pitch.slider.setTooltip ("Transpose every pad (the same control as the key target)");
@@ -147,19 +151,20 @@ void GlobalPanel::resized()
     give (quantH, 50, 8);
     knobH += spare / 4; // anything beyond the caps goes back to the knobs
 
-    auto layoutKnobs = [&] (Knob* a, Knob* b2, Knob* c2) {
+    // Four columns: Volume, Filter, Velocity, OTT; then Pitch, Attack, Release centred beneath.
+    const int kw = r.getWidth() / 4;
+    auto layoutKnobs = [&] (std::initializer_list<Knob*> row) {
         auto knobs = r.removeFromTop (knobH);
-        const int kw = knobs.getWidth() / 3;
-        for (auto* k : { a, b2, c2 })
+        knobs.removeFromLeft ((4 - (int) row.size()) * kw / 2);
+        for (auto* k : row)
         {
             auto c = knobs.removeFromLeft (kw).reduced (4, 0);
             k->label.setBounds (c.removeFromTop (16));
             k->slider.setBounds (c);
         }
     };
-    layoutKnobs (&volume, &filter, &velocity);
-    layoutKnobs (&pitch, &attack, &release);
-
+    layoutKnobs ({ &volume, &filter, &velocity, &ott });
+    layoutKnobs ({ &pitch, &attack, &release });
     r.removeFromTop (rowGap);
     auto row = r.removeFromTop (toggleH);
     const int bw = row.getWidth() / 4;

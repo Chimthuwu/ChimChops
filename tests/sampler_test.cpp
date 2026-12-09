@@ -719,6 +719,70 @@ static void testPadStrips()
     CHECK (smp.tailSeconds() < 1.0, "the tail dies away and the strip sleeps (%.2f s)", smp.tailSeconds());
 }
 
+// OTT: mix 0 is a true bypass; the curve lifts quiet material and barely touches loud material; the
+// mids lift less than the lows and highs (the smile).
+static void testOtt()
+{
+    CHECK (Ott::gainFor (0, -40.0f) > 6.0f && Ott::gainFor (2, -40.0f) > 6.0f, "ott: quiet lows and highs are lifted (%.1f / %.1f dB)", Ott::gainFor (0, -40.0f), Ott::gainFor (2, -40.0f));
+    CHECK (Ott::gainFor (1, -40.0f) < Ott::gainFor (0, -40.0f) - 1.0f && Ott::gainFor (1, -40.0f) < Ott::gainFor (2, -40.0f) - 1.0f,
+           "ott: the mids lift less than the lows and highs (smile)");
+    CHECK (std::abs (Ott::gainFor (0, -12.0f)) < 1e-6f && std::abs (Ott::gainFor (1, -20.0f)) < 1e-6f, "ott: mid-level material is left alone");
+    CHECK (Ott::gainFor (0, 0.0f) > -3.0f && Ott::gainFor (0, 0.0f) < 0.0f, "ott: loud peaks are only gently reduced (%.2f dB)", Ott::gainFor (0, 0.0f));
+    CHECK (Ott::gainFor (0, -120.0f) < 1.0f, "ott: silence is not boosted (%.2f dB)", Ott::gainFor (0, -120.0f));
+
+    auto run = [] (double hz, double amp, float mix, std::vector<float>& l) {
+        Ott ott;
+        ott.prepare (kSr);
+        const int n = (int) kSr;
+        l.resize ((size_t) n);
+        std::vector<float> r ((size_t) n);
+        for (int i = 0; i < n; ++i)
+            l[(size_t) i] = r[(size_t) i] = (float) (amp * std::sin (2 * kPi * hz * i / kSr));
+        const auto dry = l;
+        ott.process (l.data(), r.data(), n, mix);
+        return dry;
+    };
+    std::vector<float> out;
+    auto dry = run (440.0, 0.3, 0.0f, out);
+    CHECK (out == dry, "ott: mix 0 leaves the signal bit-identical");
+
+    const double quiet = 0.01; // -40 dBFS
+    for (double hz : { 60.0, 800.0, 8000.0 })
+    {
+        dry = run (hz, quiet, 1.0f, out);
+        const double gain = rms (out, (int) (0.5 * kSr), (int) kSr) / rms (dry, (int) (0.5 * kSr), (int) kSr);
+        CHECK (gain > 1.5 && gain < 12.0, "ott: a quiet %.0f Hz tone is lifted (x%.2f)", hz, gain);
+    }
+    dry = run (800.0, 0.5, 1.0f, out);
+    const double loud = rms (out, (int) (0.5 * kSr), (int) kSr) / rms (dry, (int) (0.5 * kSr), (int) kSr);
+    CHECK (loud > 0.6 && loud < 1.2, "ott: a loud tone is changed little (x%.2f)", loud);
+    dry = run (80.0, quiet, 1.0f, out);
+    const double lowLift = rms (out, (int) (0.5 * kSr), (int) kSr) / rms (dry, (int) (0.5 * kSr), (int) kSr);
+    dry = run (800.0, quiet, 1.0f, out);
+    const double midLift = rms (out, (int) (0.5 * kSr), (int) kSr) / rms (dry, (int) (0.5 * kSr), (int) kSr);
+    CHECK (lowLift > midLift * 1.15, "ott: the smile holds on real audio (low x%.2f, mid x%.2f)", lowLift, midLift);
+
+    dry = run (800.0, quiet, 0.5f, out);
+    const double half = rms (out, (int) (0.5 * kSr), (int) kSr) / rms (dry, (int) (0.5 * kSr), (int) kSr);
+    CHECK (half > 1.1 && half < midLift, "ott: half mix lifts half as much (x%.2f of x%.2f)", half, midLift);
+
+    // Loud noise through everything stays finite and bounded.
+    Ott ott;
+    ott.prepare (kSr);
+    std::vector<float> l ((size_t) kSr), r ((size_t) kSr);
+    unsigned seed = 7;
+    for (size_t i = 0; i < l.size(); ++i)
+    {
+        seed = seed * 1664525u + 1013904223u;
+        l[i] = r[i] = ((float) (seed >> 8) / 8388608.0f - 1.0f) * 2.0f;
+    }
+    ott.process (l.data(), r.data(), (int) l.size(), 1.0f);
+    bool ok = true;
+    for (float x : l)
+        ok = ok && std::isfinite (x) && std::abs (x) <= 2.01f;
+    CHECK (ok, "ott: full-scale noise stays finite and bounded");
+}
+
 int main()
 {
     // Unbuffered, so a CI log that ends in a crash still shows the last section reached.
@@ -744,6 +808,8 @@ int main()
     testNoteIdentityAndSustain();
     std::printf ("-- testPadStrips\n");
     testPadStrips();
+    std::printf ("-- testOtt\n");
+    testOtt();
     std::printf (failures == 0 ? "sampler_test: all passed\n" : "sampler_test: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

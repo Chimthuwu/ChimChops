@@ -16,8 +16,112 @@ int actionRows (int) { return 1; } // Reverse, Stretch and Favorite always fit o
 int stemColumns (int width) { return width >= 414 ? kMaxStems : 3; }
 }
 
-PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
+void PadInspector::FxToggle::paintButton (juce::Graphics& g, bool over, bool down)
 {
+    const auto& theme = proc.theme;
+    const bool on = getToggleState();
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (on ? theme.accent().withAlpha (0.18f) : (over || down ? theme.panel().brighter (0.08f) : theme.panel().brighter (0.04f)));
+    g.fillRoundedRectangle (r, 5.0f);
+    g.setColour (on || hasEffects ? theme.accent() : (over ? theme.border().brighter (0.2f) : theme.border()));
+    g.drawRoundedRectangle (r, 5.0f, on ? 1.6f : 1.0f);
+
+    const auto ink = on || over || hasEffects ? theme.accent() : textMid;
+    g.setColour (ink);
+    const auto c = r.getCentre();
+    if (on)
+    {
+        // A return arrow: back to the normal pad controls.
+        juce::Path hook;
+        hook.startNewSubPath (c.x + 7.0f, c.y + 5.0f);
+        hook.lineTo (c.x + 7.0f, c.y - 0.5f);
+        hook.quadraticTo (c.x + 7.0f, c.y - 5.0f, c.x + 2.5f, c.y - 5.0f);
+        hook.lineTo (c.x - 4.0f, c.y - 5.0f);
+        g.strokePath (hook, juce::PathStrokeType (1.9f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        juce::Path head;
+        head.addTriangle (c.x - 9.5f, c.y - 5.0f, c.x - 3.5f, c.y - 9.5f, c.x - 3.5f, c.y - 0.5f);
+        g.fillPath (head);
+    }
+    else
+    {
+        g.setFont (font (textSmall + 1.0f, true));
+        g.drawText ("FX", getLocalBounds(), juce::Justification::centred, false);
+        if (hasEffects)
+            g.fillEllipse (r.getRight() - 9.0f, r.getY() + 4.0f, 4.5f, 4.5f);
+    }
+}
+
+PadInspector::PadInspector (FlayrChopProcessor& processor, EqEditor& eqEditor) : proc (processor), eq (eqEditor)
+{
+    addAndMakeVisible (fxBtn);
+    fxBtn.setClickingTogglesState (false);
+    fxBtn.setTitle ("Pad FX");
+    fxBtn.onClick = [this] { setFxMode (! fxMode); };
+
+    eq.onNodeMoved = [this] (int b, float hz, float db) {
+        editFx ([=] (PadFx& f) { f.eqFreq[(size_t) b] = hz; f.eqGain[(size_t) b] = db; }, "Pad EQ");
+    };
+    eq.onQChanged = [this] (int b, float q) { editFx ([=] (PadFx& f) { f.eqQ[(size_t) b] = q; }, "Pad EQ bandwidth"); };
+    eq.onBandReset = [this] (int b) {
+        editFx ([=] (PadFx& f) {
+            const PadFx d;
+            f.eqFreq[(size_t) b] = d.eqFreq[(size_t) b];
+            f.eqGain[(size_t) b] = 0.0f;
+            f.eqQ[(size_t) b] = d.eqQ[(size_t) b];
+        }, "Flatten EQ band");
+    };
+    eq.onResetAll = [this] {
+        editFx ([] (PadFx& f) { const PadFx d; f.eqFreq = d.eqFreq; f.eqGain = d.eqGain; f.eqQ = d.eqQ; }, "Reset EQ");
+    };
+
+    setupFxKnob (fxDrive, "DRIVE", 0.0, 1.0, 0.01);
+    fxDrive.slider.onValueChange = [this] { editFx ([this] (PadFx& f) { f.drive = (float) fxDrive.slider.getValue(); }, "Pad drive"); };
+    setupFxKnob (fxCrush, "CRUSH", 0.0, 1.0, 0.01);
+    fxCrush.slider.onValueChange = [this] { editFx ([this] (PadFx& f) { f.crush = (float) fxCrush.slider.getValue(); }, "Pad crush"); };
+    setupFxKnob (fxChorus, "CHORUS", 0.0, 1.0, 0.01);
+    fxChorus.slider.onValueChange = [this] { editFx ([this] (PadFx& f) { f.chorus = (float) fxChorus.slider.getValue(); }, "Pad chorus"); };
+    setupFxKnob (fxDelayMix, "DELAY", 0.0, 1.0, 0.01);
+    fxDelayMix.slider.onValueChange = [this] { editFx ([this] (PadFx& f) { f.delayMix = (float) fxDelayMix.slider.getValue(); }, "Pad delay"); };
+    setupFxKnob (fxDelayTime, "TIME", PadFx::delayMinMs, PadFx::delayMaxMs, 1.0, " ms");
+    fxDelayTime.slider.setSkewFactorFromMidPoint (250.0);
+    fxDelayTime.slider.setDoubleClickReturnValue (true, 250.0);
+    fxDelayTime.slider.onValueChange = [this] { editFx ([this] (PadFx& f) { f.delayMs = (float) fxDelayTime.slider.getValue(); }, "Pad delay time"); };
+    setupFxKnob (fxDelayFeedback, "FEEDBACK", 0.0, 0.9, 0.01);
+    fxDelayFeedback.slider.setDoubleClickReturnValue (true, 0.35);
+    fxDelayFeedback.slider.onValueChange = [this] { editFx ([this] (PadFx& f) { f.delayFeedback = (float) fxDelayFeedback.slider.getValue(); }, "Pad delay feedback"); };
+    setupFxKnob (fxReverbMix, "REVERB", 0.0, 1.0, 0.01);
+    fxReverbMix.slider.onValueChange = [this] { editFx ([this] (PadFx& f) { f.reverbMix = (float) fxReverbMix.slider.getValue(); }, "Pad reverb"); };
+    setupFxKnob (fxReverbSize, "SIZE", 0.0, 1.0, 0.01);
+    fxReverbSize.slider.setDoubleClickReturnValue (true, 0.5);
+    fxReverbSize.slider.onValueChange = [this] { editFx ([this] (PadFx& f) { f.reverbSize = (float) fxReverbSize.slider.getValue(); }, "Pad reverb size"); };
+
+    addChildComponent (outCaption);
+    outCaption.setText ("OUTPUT", juce::dontSendNotification);
+    outCaption.setFont (font (textCaption, true));
+    outCaption.setColour (juce::Label::textColourId, dim);
+    addChildComponent (padOut);
+    padOut.addItem ("Main (1-2)", 1);
+    for (int o = 2; o <= kMaxOutputBuses; ++o)
+        padOut.addItem ("Out " + juce::String (o) + "  (" + juce::String (2 * o - 1) + "-" + juce::String (2 * o) + ")", o);
+    padOut.setTooltip ("Send this pad to its own stereo output so your DAW can mix it on a separate channel. "
+                       "Enable the extra outputs in the host first; a pad on a disabled output plays on Main.");
+    padOut.onChange = [this] {
+        if (updating || padOut.getSelectedId() <= 0)
+            return;
+        const int o = padOut.getSelectedId() - 1;
+        editFx ([o] (PadFx& f) { f.out = o; }, "Pad output");
+    };
+    addChildComponent (resetFxBtn);
+    resetFxBtn.setTooltip ("Switch off every effect on the selected pads (the EQ has its own reset)");
+    resetFxBtn.onClick = [this] {
+        editFx ([] (PadFx& f) {
+            const PadFx d;
+            f.drive = d.drive; f.crush = d.crush; f.chorus = d.chorus;
+            f.delayMix = d.delayMix; f.delayMs = d.delayMs; f.delayFeedback = d.delayFeedback;
+            f.reverbMix = d.reverbMix; f.reverbSize = d.reverbSize;
+        }, "Reset effects");
+    };
+
     addAndMakeVisible (title);
     title.setFont (font (textValue, true));
     title.setColour (juce::Label::textColourId, text);
@@ -177,6 +281,37 @@ void PadInspector::setupKnob (Knob& k, const juce::String& name)
     k.label.setJustificationType (juce::Justification::centred);
 }
 
+void PadInspector::setupFxKnob (Knob& k, const juce::String& name, double lo, double hi, double step, const juce::String& suffix)
+{
+    setupKnob (k, name);
+    k.slider.setRange (lo, hi, step);
+    k.slider.setTextValueSuffix (suffix);
+    k.slider.setDoubleClickReturnValue (true, lo);
+    if (suffix.isEmpty())
+        k.slider.textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + "%"; };
+    k.slider.updateText();
+    k.slider.setVisible (false);
+    k.label.setVisible (false);
+}
+
+void PadInspector::editFx (const std::function<void (PadFx&)>& fn, const juce::String& editName)
+{
+    editPad ([fn] (Pad& p) { fn (p.fx); p.fx.sanitise(); }, editName);
+}
+
+void PadInspector::setFxMode (bool on)
+{
+    if (fxMode == on)
+        return;
+    fxMode = on;
+    fxBtn.setToggleState (on, juce::dontSendNotification);
+    refresh();
+    resized();
+    repaint();
+    if (onFxModeChanged)
+        onFxModeChanged();
+}
+
 void PadInspector::setMixed (Knob& k, bool mixed)
 {
     if (k.slider.mixed != mixed)
@@ -326,11 +461,26 @@ void PadInspector::refresh()
                                  : "MIDI note: click, then play a note to map this pad to it");
     clearBtn.setEnabled (! sel.empty());
 
+    // FX state of the primary pad (the controls edit every selected pad).
+    fxBtn.hasEffects = p.fx.active();
+    fxBtn.setTooltip (fxMode ? "Back to the pad controls" : "Open this pad's EQ and effects");
+    fxBtn.repaint();
+    fxDrive.slider.setValue (p.fx.drive, juce::dontSendNotification);
+    fxCrush.slider.setValue (p.fx.crush, juce::dontSendNotification);
+    fxChorus.slider.setValue (p.fx.chorus, juce::dontSendNotification);
+    fxDelayMix.slider.setValue (p.fx.delayMix, juce::dontSendNotification);
+    fxDelayTime.slider.setValue (p.fx.delayMs, juce::dontSendNotification);
+    fxDelayFeedback.slider.setValue (p.fx.delayFeedback, juce::dontSendNotification);
+    fxReverbMix.slider.setValue (p.fx.reverbMix, juce::dontSendNotification);
+    fxReverbSize.slider.setValue (p.fx.reverbSize, juce::dontSendNotification);
+    padOut.setSelectedId (p.fx.out + 1, juce::dontSendNotification);
+    eq.setFx (p.fx, (sel.size() > 1 ? juce::String ((int) sel.size()) + " PADS" : "PAD " + padLabel (i)) + "  EQ");
+
     const int stemCount = names.size();
     for (int st = 0; st < kMaxStems; ++st)
     {
         auto& b = padStems[(size_t) st];
-        const bool visible = st < stemCount && advancedOpen;
+        const bool visible = st < stemCount && advancedOpen && ! fxMode;
         b.setVisible (visible);
         if (! visible)
             continue;
@@ -378,15 +528,22 @@ void PadInspector::updateContext()
 {
     const bool empty = ! editingSlices;
     for (auto* c : std::initializer_list<juce::Component*> { &clearBtn, &favoriteBtn, &padReverse, &speedMode })
-        c->setVisible (! empty);
+        c->setVisible (! empty && ! fxMode);
     for (auto* k : { &padGain, &padPan, &padFilter, &padAttack, &padRelease, &padKey, &padStretch })
     {
-        k->label.setVisible (! empty);
-        k->slider.setVisible (! empty);
+        k->label.setVisible (! empty && ! fxMode);
+        k->slider.setVisible (! empty && ! fxMode);
     }
-    createSlice.setVisible (empty);
+    for (auto* k : { &fxDrive, &fxCrush, &fxChorus, &fxDelayMix, &fxDelayTime, &fxDelayFeedback, &fxReverbMix, &fxReverbSize })
+    {
+        k->label.setVisible (fxMode);
+        k->slider.setVisible (fxMode);
+    }
+    for (auto* c : std::initializer_list<juce::Component*> { &outCaption, &padOut, &resetFxBtn })
+        c->setVisible (fxMode);
+    createSlice.setVisible (empty && ! fxMode);
     createSlice.setEnabled (proc.hasSample());
-    assignRange.setVisible (empty && proc.hasSample());
+    assignRange.setVisible (empty && ! fxMode && proc.hasSample());
     assignRange.setEnabled (rangeAvailable);
     resized();
 }
@@ -410,12 +567,37 @@ void PadInspector::layoutKnobs (juce::Rectangle<int> area)
     }
 }
 
+void PadInspector::layoutFx (juce::Rectangle<int> area)
+{
+    // Eight effect knobs in two rows of four, then the output routing and the effects reset.
+    auto bottom = area.removeFromBottom (30);
+    area.removeFromBottom (6);
+    const int kw = area.getWidth() / 4;
+    const int kh = juce::jlimit (74, 120, area.getHeight() / 2);
+    Knob* knobs[] = { &fxDrive, &fxCrush, &fxChorus, &fxDelayMix, &fxDelayTime, &fxDelayFeedback, &fxReverbMix, &fxReverbSize };
+    for (int n = 0; n < 8; ++n)
+    {
+        auto c = juce::Rectangle<int> (area.getX() + (n % 4) * kw, area.getY() + (n / 4) * kh, kw, kh).reduced (2, 4);
+        knobs[n]->label.setBounds (c.removeFromTop (14));
+        knobs[n]->slider.setBounds (c);
+    }
+    outCaption.setBounds (bottom.removeFromLeft (52));
+    resetFxBtn.setBounds (bottom.removeFromRight (82).reduced (0, 2));
+    bottom.removeFromRight (6);
+    padOut.setBounds (bottom.reduced (0, 2));
+}
+
 void PadInspector::resized()
 {
     auto r = getLocalBounds().reduced (insetX, insetY);
 
     auto header = r.removeFromTop (24);
-    clearBtn.setBounds (header.removeFromRight (55).reduced (0, 1));
+    if (clearBtn.isVisible())
+    {
+        clearBtn.setBounds (header.removeFromRight (55).reduced (0, 1));
+        header.removeFromRight (6);
+    }
+    fxBtn.setBounds (header.removeFromRight (44).reduced (0, 1));
     title.setBounds (header);
     auto infoRow = r.removeFromTop (16);
     noteBtn.setBounds (infoRow.removeFromRight (62));
@@ -424,6 +606,16 @@ void PadInspector::resized()
 
     r.removeFromTop (1);
     r.removeFromTop (6);
+
+    if (fxMode)
+    {
+        for (auto* c : std::initializer_list<juce::Component*> { &playbackCaption, &padMode, &padChoke })
+            c->setVisible (false);
+        for (auto& b : padStems)
+            b.setVisible (false);
+        layoutFx (r);
+        return;
+    }
 
     if (! editingSlices)
     {
@@ -495,7 +687,7 @@ void PadInspector::paint (juce::Graphics& g)
     g.setColour (lineSoft);
     g.drawHorizontalLine (y, 12.0f, (float) getWidth() - 12.0f);
 
-    if (! editingSlices)
+    if (fxMode || ! editingSlices)
         return;
 
     if (advancedOpen)

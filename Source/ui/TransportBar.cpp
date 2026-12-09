@@ -9,27 +9,6 @@ namespace
 {
 // The master volume slider shown in a call-out from the header: the same "volume" parameter as the
 // GLOBAL knob, so it automates and saves identically.
-class VolumePopup : public juce::Component
-{
-public:
-    explicit VolumePopup (FlayrChopProcessor& p)
-        : attachment (p.apvts, "volume", slider)
-    {
-        slider.setSliderStyle (juce::Slider::LinearHorizontal);
-        slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 22);
-        slider.setTextValueSuffix (" dB");
-        slider.setDoubleClickReturnValue (true, 0.0);
-        slider.setTitle ("Master volume");
-        addAndMakeVisible (slider);
-        setSize (250, 40);
-    }
-    void resized() override { slider.setBounds (getLocalBounds().reduced (10, 8)); }
-
-private:
-    juce::Slider slider;
-    juce::AudioProcessorValueTreeState::SliderAttachment attachment;
-};
-
 constexpr int edgePad = 14;
 constexpr int logoWidth = 92;
 }
@@ -92,8 +71,21 @@ TransportBar::TransportBar (FlayrChopProcessor& p) : proc (p)
     undoBtn.onClick = [this] { if (onUndo) onUndo(); };
     addAndMakeVisible (redoBtn);
     redoBtn.onClick = [this] { if (onRedo) onRedo(); };
-    addAndMakeVisible (volumeBtn);
-    volumeBtn.onClick = [this] { showVolume(); };
+    // The master volume is a knob that is always on show, not a slider behind a click.
+    volume.setTitle ("Master volume");
+    volume.setTooltip ("Master volume (double-click: 0 dB)");
+    volume.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 62, 14);
+    volume.setTextValueSuffix (" dB");
+    volume.setNumDecimalPlacesToDisplay (1);
+    volume.setDoubleClickReturnValue (true, 0.0);
+    volume.setColour (juce::Slider::textBoxTextColourId, textMid);
+    addAndMakeVisible (volume);
+    addAndMakeVisible (volumeLabel);
+    volumeLabel.setText ("VOLUME", juce::dontSendNotification);
+    volumeLabel.setFont (font (textCaption, true));
+    volumeLabel.setColour (juce::Label::textColourId, dim);
+    volumeLabel.setJustificationType (juce::Justification::centred);
+    volumeLabel.setInterceptsMouseClicks (false, false);
 
     addAndMakeVisible (gear);
     gear.onClick = [this] { if (onAppearance) onAppearance(); };
@@ -169,8 +161,10 @@ void TransportBar::resized()
     area.removeFromRight (10);
     exportBtn.setBounds (area.removeFromRight (94).withSizeKeepingCentre (94, 36));
     area.removeFromRight (8);
-    volumeBtn.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 30));
-    area.removeFromRight (4);
+    auto volumeArea = area.removeFromRight (66).withSizeKeepingCentre (66, 74);
+    volumeLabel.setBounds (volumeArea.removeFromTop (12));
+    volume.setBounds (volumeArea);
+    area.removeFromRight (8);
     redoBtn.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 30));
     area.removeFromRight (2);
     undoBtn.setBounds (area.removeFromRight (30).withSizeKeepingCentre (30, 30));
@@ -207,11 +201,6 @@ void TransportBar::resized()
         progressBar.setBounds (statusRow.getX(), readout.getY(), statusRow.getWidth(), 3);
 }
 
-void TransportBar::showVolume()
-{
-    juce::CallOutBox::launchAsynchronously (std::make_unique<VolumePopup> (proc), volumeBtn.getScreenBounds(), nullptr);
-}
-
 void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
     const auto& theme = proc.theme;
@@ -227,26 +216,6 @@ void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
     const auto ink = ! isEnabled() ? dim.withAlpha (0.45f) : (over || down ? theme.accent() : textMid);
     g.setColour (ink);
     const auto c = r.getCentre();
-    if (kind == Kind::Volume)
-    {
-        juce::Path spk;
-        spk.startNewSubPath (c.x - 7.0f, c.y - 2.6f);
-        spk.lineTo (c.x - 3.6f, c.y - 2.6f);
-        spk.lineTo (c.x + 0.6f, c.y - 6.0f);
-        spk.lineTo (c.x + 0.6f, c.y + 6.0f);
-        spk.lineTo (c.x - 3.6f, c.y + 2.6f);
-        spk.lineTo (c.x - 7.0f, c.y + 2.6f);
-        spk.closeSubPath();
-        g.fillPath (spk);
-        for (float rad : { 3.4f, 6.4f })
-        {
-            juce::Path arc;
-            arc.addCentredArc (c.x + 0.8f, c.y, rad, rad, 0.0f, 0.3f * 3.14159f, 0.7f * 3.14159f, true);
-            g.strokePath (arc, juce::PathStrokeType (1.5f));
-        }
-        return;
-    }
-
     // Undo / redo: a hooked arrow, mirrored for redo.
     const float s = kind == Kind::Undo ? 1.0f : -1.0f;
     juce::Path hook;

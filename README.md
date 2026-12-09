@@ -52,7 +52,7 @@ stems you want.
 
 ## The interface
 
-One window, five contextual workspaces under the waveform. The waveform stays the centre of the
+One window, four contextual workspaces under the waveform. The waveform stays the centre of the
 instrument; the workspace below it changes with what you are doing.
 
 ![PAD workspace, Two Banks](docs/ui/after-banks-two.png)
@@ -73,23 +73,29 @@ instrument; the workspace below it changes with what you are doing.
 
 ![PATTERN workspace](docs/ui/after-pattern.png)
 
-- **FX.** A channel strip for each pad: a **5-band parametric EQ** drawn as a curve (drag a point
-  for frequency and gain, wheel for bandwidth, double-click to flatten it), then **drive**,
-  **bitcrush**, **chorus**, **delay** (time and feedback) and **reverb** (size), and an **output**
-  selector. Edits apply to every selected pad and are saved with the project and in undo. A pad
-  with a flat EQ and no effects skips the strip entirely, so 64 idle pads cost nothing.
+- **Pad FX.** Every pad has its own channel strip, opened from the **FX** button in the inspector
+  (it shows a dot when the pad has effects set). The button swaps the level / pan / filter knobs
+  for the effects (**drive**, **bitcrush**, **chorus**, **delay** with time and feedback,
+  **reverb** with size) and swaps the pad grid for a **5-band parametric EQ** drawn as a curve:
+  drag a point for frequency and gain, wheel for bandwidth, double-click to flatten it. The button
+  turns into a return arrow; press it to go back to the normal controls and the pads. The effects
+  panel also holds the pad's **output** selector and a reset. Edits apply to every selected pad
+  and are saved with the project and in undo. A pad with a flat EQ and no effects skips the strip
+  entirely, so 64 idle pads cost nothing.
   **Separate mixer channels:** the plug-in offers 16 stereo outputs. Route a pad to *Out 2-16* and
   enable that output in your host (FL Studio: the plug-in's output routing; Ableton: the extra
   outputs; Bitwig: its multi-out); each routed pad then gets its own mixer channel. A pad routed to
   an output the host has not enabled plays on the main output, so nothing goes silent.
 
-![FX workspace](docs/ui/after-fx.png)
+![Pad FX: EQ replaces the pad grid, effects replace the knobs](docs/ui/after-fx.png)
 
-- **GLOBAL.** Volume, filter and velocity, then **Pitch** (the same transpose as the key target),
+- **GLOBAL.** Volume, filter, velocity and **OTT**, then **Pitch** (the same transpose as the key target),
   **Attack** and **Release** (added to every pad's own envelope, 0 = as set), and the **Mono**,
   **Keys**, **Follow** and **Stretch / Repitch** toggles. Stretch / Repitch switches every slice
   between time-kept stretching and tape-style pitch in one undoable step. Quantize and Auto-Chop
-  sit below, and the stem mixer fills the right-hand side as a 2 x 2 grid.
+  sit below, and the stem mixer fills the right-hand side as a 2 x 2 grid. **OTT** is a one-knob
+  multiband upward/downward compressor on the output (three bands, high downward thresholds so it
+  mostly lifts what is quiet, with the mids lifted a little less for a smile shape); 0 % is off.
 
 ![GLOBAL workspace](docs/ui/after-global.png)
 
@@ -98,7 +104,7 @@ instrument; the workspace below it changes with what you are doing.
 
 ![STEMS workspace](docs/ui/after-stems-tab.png)
 
-- **Header.** Play, the position readout, load, kit, **undo / redo**, a **master volume** button,
+- **Header.** Play, the position readout, load, kit, **undo / redo**, a **master volume** knob,
   **EXPORT** and appearance. The waveform is a cyan-to-pink gradient by default; Appearance has a
   switch for a calmer cyan/teal, plus hue, colour, contrast and glow.
 

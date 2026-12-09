@@ -201,23 +201,28 @@ int main (int argc, char** argv)
         {
             e->setWorkspaceTab (0);
             writeShot ("-pad");
-            e->setWorkspaceTab (1);
-            proc.setPatternRunning (false);
-            proc.setPattern (2);
-            writeShot ("-pattern");
-            e->setWorkspaceTab (2);
-            proc.updatePads ({ 0 }, [] (chop::Pad& p) {
+
+            // The pad's FX: the FX button swaps the knobs for the effects and the grid for the EQ.
+            proc.select (2, false);
+            proc.updatePads ({ 2 }, [] (chop::Pad& p) {
                 p.fx.out = 2;
                 p.fx.eqGain = { 4.0f, -3.0f, 5.5f, -6.0f, 3.5f };
                 p.fx.eqFreq = { 90.0f, 320.0f, 1400.0f, 3800.0f, 9500.0f };
                 p.fx.drive = 0.35f; p.fx.delayMix = 0.3f; p.fx.reverbMix = 0.25f; p.fx.chorus = 0.2f;
             }, "demo");
-            proc.selectedPad = 0;
-            e->refreshAll();
+            writeShot ("-pad-fxdot"); // FX button shows a dot: this pad has effects set
+            e->setPadFxOpen (true);
             writeShot ("-fx");
-            e->setWorkspaceTab (3);
+            e->setPadFxOpen (false);
+            proc.undo();
+            e->refreshAll();
+            e->setWorkspaceTab (1);
+            proc.setPatternRunning (false);
+            proc.setPattern (2);
+            writeShot ("-pattern");
+            e->setWorkspaceTab (2);
             writeShot ("-global");
-            e->setWorkspaceTab (4);
+            e->setWorkspaceTab (3);
             writeShot ("-stems-tab");
             e->setWorkspaceTab (0);
         }
@@ -256,9 +261,9 @@ int main (int argc, char** argv)
                 e->refreshAll();
                 e->setWorkspaceTab (1);
                 writeShot (juce::String ("-pattern-") + tag);
-                e->setWorkspaceTab (3);
+                e->setWorkspaceTab (2);
                 writeShot (juce::String ("-global-") + tag);
-                e->setWorkspaceTab (4);
+                e->setWorkspaceTab (3);
                 writeShot (juce::String ("-stems-") + tag + "-tab");
                 e->setWorkspaceTab (0);
                 writeShot (juce::String ("-pad-") + tag);

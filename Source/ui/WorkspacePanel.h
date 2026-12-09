@@ -6,7 +6,7 @@
 #include "PadInspector.h"
 #include "GlobalPanel.h"
 #include "PatternPanel.h"
-#include "FxPanel.h"
+#include "EqEditor.h"
 #include "StemMixer.h"
 
 namespace ui
@@ -17,9 +17,9 @@ namespace ui
 class WorkspacePanel : public juce::Component
 {
 public:
-    enum class Tab { Pad, Pattern, Fx, Global, Stems };
+    enum class Tab { Pad, Pattern, Global, Stems };
 
-    WorkspacePanel (FlayrChopProcessor&, PadBanks&, PadInspector&, PatternPanel&, FxPanel&, GlobalPanel&, StemMixer&);
+    WorkspacePanel (FlayrChopProcessor&, PadBanks&, PadInspector&, EqEditor&, PatternPanel&, GlobalPanel&, StemMixer&);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -33,16 +33,17 @@ public:
 
 private:
     void applyVisibility();
+    bool fxOpen() const { return pad.isFxMode(); }
 
     FlayrChopProcessor& proc;
     PadBanks& banks;
     PadInspector& pad;
     PatternPanel& patterns;
-    FxPanel& fx;
+    EqEditor& eq;
     GlobalPanel& global;
     StemMixer& stems;
     StemMixer dock;
-    std::array<juce::TextButton, 5> tabs;
+    std::array<juce::TextButton, 4> tabs;
     Tab tab = Tab::Pad;
     juce::Rectangle<int> tabArea, contentArea;
 

@@ -128,7 +128,7 @@ set(FLAYR_CHOP_SOURCES
     Source/ui/PadGrid.cpp
     Source/ui/PadInspector.cpp
     Source/ui/PatternPanel.cpp
-    Source/ui/FxPanel.cpp
+    Source/ui/EqEditor.cpp
     Source/ui/StemMixer.cpp
     Source/ui/GlobalPanel.cpp
     Source/ui/WorkspacePanel.cpp

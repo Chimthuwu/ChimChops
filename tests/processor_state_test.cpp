@@ -409,6 +409,8 @@ static void testPadStrips (const juce::File& wav)
     if (pad < 0)
         return;
 
+    CHECK (proc.apvts.getParameter ("ott") != nullptr && proc.apvts.getRawParameterValue ("ott")->load() == 0.0f, "ott: the master OTT amount exists and starts off");
+
     // Settings on a pad survive save/restore and undo/redo.
     chop::PadFx fx;
     fx.out = 4;

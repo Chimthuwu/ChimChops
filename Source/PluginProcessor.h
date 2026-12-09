@@ -356,6 +356,7 @@ private:
     std::array<bool, 128> held {};
 
     std::atomic<float>* rawVolume = nullptr;
+    std::atomic<float>* rawOtt = nullptr;
     std::atomic<float>* rawFilter = nullptr;
     std::atomic<float>* rawVelocity = nullptr;
     std::atomic<float>* rawAttack = nullptr;

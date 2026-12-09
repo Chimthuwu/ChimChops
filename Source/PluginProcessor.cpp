@@ -130,6 +130,7 @@ FlayrChopProcessor::FlayrChopProcessor()
     migrateLegacyProductFolders();
 
     rawVolume = apvts.getRawParameterValue ("volume");
+    rawOtt = apvts.getRawParameterValue ("ott");
     rawFilter = apvts.getRawParameterValue ("filter");
     rawVelocity = apvts.getRawParameterValue ("velocity");
     rawAttack = apvts.getRawParameterValue ("attack");
@@ -178,6 +179,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout FlayrChopProcessor::createLa
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "volume", 1 }, "Volume",
                                                         NormalisableRange<float> (-48.0f, 12.0f, 0.1f, 2.0f), 0.0f,
                                                         AudioParameterFloatAttributes().withLabel ("dB")));
+    // One-knob OTT-style multiband compression on the output; 0 % is off.
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ott", 1 }, "OTT",
+                                                        NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "filter", 1 }, "Filter",
                                                         NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "velocity", 1 }, "Velocity Sensitivity",
@@ -240,6 +244,7 @@ Globals FlayrChopProcessor::readGlobals() const
     g.filter = juce::jlimit (-1.0f, 1.0f, finiteOr (rawFilter->load(), 0.0f) / 100.0f);
     g.velocity = juce::jlimit (0.0f, 1.0f, finiteOr (rawVelocity->load(), 30.0f) / 100.0f);
     g.attackMs = juce::jlimit (0.0f, 1000.0f, finiteOr (rawAttack->load(), 0.0f));
+    g.ott = juce::jlimit (0.0f, 1.0f, finiteOr (rawOtt->load(), 0.0f) * 0.01f);
     g.releaseMs = juce::jlimit (0.0f, 2000.0f, finiteOr (rawRelease->load(), 0.0f));
     g.mono = rawMono->load() > 0.5f;
     g.keysMode = rawKeys->load() > 0.5f;

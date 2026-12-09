@@ -33,7 +33,7 @@ private:
 
     FlayrChopProcessor& proc;
 
-    Knob volume, filter, velocity, pitch, attack, release;
+    Knob volume, filter, velocity, ott, pitch, attack, release;
     juce::TextButton monoBtn { "MONO" }, keysBtn { "KEYS" }, followBtn { "FOLLOW MIDI" }, repitchBtn { "STRETCH" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoAtt, keysAtt;
 

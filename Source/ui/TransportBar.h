@@ -19,11 +19,11 @@ private:
     FlayrChopProcessor& proc;
 };
 
-// Small vector-drawn icon buttons for the header (undo, redo, volume): no emoji, no font glyphs.
+// Small vector-drawn icon buttons for the header (undo, redo): no emoji, no font glyphs.
 class IconButton : public juce::Button
 {
 public:
-    enum class Kind { Undo, Redo, Volume };
+    enum class Kind { Undo, Redo };
     IconButton (FlayrChopProcessor& p, Kind k, const juce::String& tip) : juce::Button (tip), proc (p), kind (k)
     {
         setTooltip (tip);
@@ -57,8 +57,9 @@ private:
     GearButton gear { proc };
     IconButton undoBtn { proc, IconButton::Kind::Undo, "Undo (Ctrl/Cmd+Z)" };
     IconButton redoBtn { proc, IconButton::Kind::Redo, "Redo (Ctrl/Cmd+Shift+Z)" };
-    IconButton volumeBtn { proc, IconButton::Kind::Volume, "Master volume" };
-    void showVolume();
+    juce::Slider volume { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow };
+    juce::Label volumeLabel;
+    juce::AudioProcessorValueTreeState::SliderAttachment volumeAttachment { proc.apvts, "volume", volume };
     juce::ImageComponent logo;
     juce::TextButton loadBtn { "LOAD" }, exportBtn { "EXPORT" }, kitBtn { "KIT" }, playBtn { "PLAY" }, cancelBtn { "CANCEL" };
     juce::Label fileLabel, metaLabel, statusLabel, timeLabel;

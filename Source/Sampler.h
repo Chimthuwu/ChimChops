@@ -4,6 +4,7 @@
 // tested without a host. Audio data is prepared off the audio thread (see Renderer.h) and handed
 // over through Published<T> snapshots, so nothing here allocates or locks while playing.
 
+#include "Ott.h"
 #include "PadFx.h"
 #include <algorithm>
 #include <array>
@@ -220,6 +221,7 @@ struct Globals
     float velocity = 0.5f;    // velocity sensitivity 0..1
     float attackMs = 0.0f;    // added to every pad's attack
     float releaseMs = 0.0f;   // added to every pad's release
+    float ott = 0.0f;         // OTT-style multiband compression amount 0..1 (0 = off)
     bool mono = true;         // one pad at a time
     bool keysMode = false;
     int keysPad = 0;
@@ -294,6 +296,8 @@ public:
         // Per-pad strips: every delay line is sized here, never on the audio thread.
         for (auto& strip : strips)
             strip.prepare (sampleRate);
+        for (auto& o : ott)
+            o.prepare (sampleRate);
         padL.assign ((size_t) kNumPads * kChunk, 0.0f);
         padR.assign ((size_t) kNumPads * kChunk, 0.0f);
         stripAwake.fill (false);
@@ -799,6 +803,7 @@ private:
             if (bus[(size_t) b].l == nullptr)
                 continue; // a bus the host has switched off
             applyFilter (bus[(size_t) b].l, bus[(size_t) b].r, n, c.g.filter, b);
+            ott[(size_t) b].process (bus[(size_t) b].l, bus[(size_t) b].r, n, c.g.ott);
             for (int i = 0; i < n; ++i)
             {
                 bus[(size_t) b].l[i] *= c.g.gain;
@@ -964,7 +969,9 @@ private:
     Voice preview {};
     std::array<std::array<detail::Svf, 2>, kMaxOutputBuses> filt {};
     std::array<float, kMaxOutputBuses> filterSmoothed {};
-    std::array<PadStrip, kNumPads> strips;
+    // On the heap: a Sampler lives inside the processor, which tests (and some hosts) create on the stack.
+    std::vector<Ott> ott = std::vector<Ott> (kMaxOutputBuses);
+    std::vector<PadStrip> strips = std::vector<PadStrip> (kNumPads);
     std::vector<float> padL, padR; // kNumPads x kChunk scratch for pads that run through their strip
     std::array<bool, kNumPads> stripAwake {};
     std::array<int, kNumPads> quietSamples {};
