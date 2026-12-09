@@ -201,8 +201,12 @@ int main()
             proc.bank = 2;
             click (*pads[(size_t) padC]);
             click (*pads[(size_t) padD], true);
-            check (proc.bank == 2 && proc.selectedPad == padD && proc.getSelection() == std::vector<int> { padC, padD },
-                   "cross-bank selection preserves the keyboard bank and uses absolute pad indices");
+            // Shift-click selects every pad from the last one clicked to this one, across banks.
+            std::vector<int> range;
+            for (int i = padC; i <= padD; ++i)
+                range.push_back (i);
+            check (proc.bank == 2 && proc.selectedPad == padD && proc.getSelection() == range,
+                   "cross-bank shift-click selects the whole range and keeps the keyboard bank, with absolute pad indices");
             check (! proc.getPad (padC).hasCue() && ! proc.getPad (padD).hasCue(), "empty clicks add no cues");
             check (! ed->keyPressed (juce::KeyPress ('R', {}, 'r')), "R does nothing on an empty selection");
             proc.bank = bankBefore;

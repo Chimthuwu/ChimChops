@@ -1342,7 +1342,7 @@ void FlayrChopProcessor::applyPadState (const juce::ValueTree& st)
             p.favorite = t.getProperty ("favorite", false);
             p.attackMs = t.getProperty ("attack", 1.0f);
             p.releaseMs = t.getProperty ("release", 40.0f);
-            p.mode = (PadMode) (int) t.getProperty ("mode", 0);
+            p.mode = (PadMode) (int) t.getProperty ("mode", (int) Pad {}.mode);
             p.reverse = t.getProperty ("reverse", false);
             p.choke = t.getProperty ("choke", 0);
             p.fx = chop::PadFx::fromString (t.getProperty ("fx", juce::String()).toString().toStdString());
@@ -2135,6 +2135,8 @@ void FlayrChopProcessor::select (int pad, bool additive, bool keepGroup)
         selection.reset();
         selection.set ((size_t) pad);
     }
+    if (! keepGroup)
+        selectionAnchor = pad; // a plain or ctrl-click starts a new range
     if (selection.test ((size_t) pad))
         selectedPad = pad;
     else if (! selection.test ((size_t) selectedPad))
@@ -2150,18 +2152,33 @@ void FlayrChopProcessor::select (int pad, bool additive, bool keepGroup)
 
 void FlayrChopProcessor::selectAll (int bankIndex)
 {
+    const int first = bankIndex < 0 ? 0 : bankIndex * kPadsPerBank;
+    const int last = bankIndex < 0 ? kNumPads : (bankIndex + 1) * kPadsPerBank;
     selection.reset();
-    for (int i = bankIndex * kPadsPerBank; i < (bankIndex + 1) * kPadsPerBank; ++i)
+    for (int i = first; i < last; ++i)
         if (pads[(size_t) i].hasCue())
             selection.set ((size_t) i);
     if (selection.any() && ! selection.test ((size_t) selectedPad))
-        for (int i = bankIndex * kPadsPerBank; i < (bankIndex + 1) * kPadsPerBank; ++i)
+        for (int i = first; i < last; ++i)
             if (selection.test ((size_t) i))
             {
                 selectedPad = i;
                 keysPadAudio = i;
                 break;
             }
+    sendChangeMessage();
+}
+
+void FlayrChopProcessor::selectRange (int pad)
+{
+    if (! juce::isPositiveAndBelow (pad, kNumPads))
+        return;
+    const int anchor = juce::isPositiveAndBelow (selectionAnchor, kNumPads) ? selectionAnchor : selectedPad;
+    selection.reset();
+    for (int i = juce::jmin (anchor, pad); i <= juce::jmax (anchor, pad); ++i)
+        selection.set ((size_t) i);
+    selectedPad = pad;
+    keysPadAudio = pad;
     sendChangeMessage();
 }
 

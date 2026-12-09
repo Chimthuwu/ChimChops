@@ -30,7 +30,7 @@ WaveformToolbar::WaveformToolbar (FlayrChopProcessor& p) : proc (p)
     nudgeLeftBtn.onClick = [this] { if (onNudgeLeft) onNudgeLeft(); };
     nudgeRightBtn.onClick = [this] { if (onNudgeRight) onNudgeRight(); };
 
-    selectAllBtn.setTooltip ("Select every pad in this bank (shift-click pads to pick several)");
+    selectAllBtn.setTooltip ("Select every populated pad (Ctrl+A). Shift-click a pad to select the range from the last pad you clicked.");
     selectAllBtn.onClick = [this] { if (onSelectAll) onSelectAll(); };
     deleteBtn.setTooltip ("Delete the selected cues (backspace)");
     deleteBtn.getProperties().set ("danger", true);

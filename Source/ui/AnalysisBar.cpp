@@ -105,28 +105,28 @@ void AnalysisBar::resized()
 
     keyFrom.setBounds (keyArea.removeFromLeft (58));
     keyArrow.setBounds (keyArea.removeFromLeft (16));
-    keyTo.setBounds (keyArea.removeFromLeft (juce::jmin (116, juce::jmax (88, keyArea.getWidth() - 56))).reduced (0, 3));
+    keyTo.setBounds (keyArea.removeFromLeft (juce::jmin (116, juce::jmax (88, keyArea.getWidth() - 72))).reduced (0, 1));
     keyArea.removeFromLeft (5);
-    keyDown.setBounds (keyArea.removeFromLeft (26).reduced (1, 5));
-    keyUp.setBounds (keyArea.removeFromLeft (26).reduced (1, 5));
+    keyDown.setBounds (keyArea.removeFromLeft (34).reduced (1, 1));
+    keyUp.setBounds (keyArea.removeFromLeft (34).reduced (1, 1));
 
-    tempoMode.setBounds (tempoArea.removeFromLeft (92).reduced (0, 3));
+    tempoMode.setBounds (tempoArea.removeFromLeft (100).reduced (0, 1));
     tempoArea.removeFromLeft (6);
     bpmFrom.setBounds (tempoArea.removeFromLeft (60));
-    halfBtn.setBounds (tempoArea.removeFromLeft (30).reduced (1, 6));
-    doubleBtn.setBounds (tempoArea.removeFromLeft (30).reduced (1, 6));
-    tapBtn.setBounds (tempoArea.removeFromLeft (44).reduced (1, 6));
+    halfBtn.setBounds (tempoArea.removeFromLeft (38).reduced (1, 1));
+    doubleBtn.setBounds (tempoArea.removeFromLeft (38).reduced (1, 1));
+    tapBtn.setBounds (tempoArea.removeFromLeft (56).reduced (1, 1));
     bpmArrow.setBounds (tempoArea.removeFromLeft (16));
     auto target = tempoArea.removeFromLeft (78);
     bpmTo.setBounds (target);
-    manualTempo.setBounds (target.reduced (0, 3));
+    manualTempo.setBounds (target.reduced (0, 1));
 
     // Processing modes read as their own group, anchored to the right rather than squeezed between
     // the tempo corrections.
     tempoArea.removeFromLeft (8);
-    formantBtn.setBounds (tempoArea.removeFromRight (juce::jmin (86, juce::jmax (0, tempoArea.getWidth()))).reduced (0, 4));
+    formantBtn.setBounds (tempoArea.removeFromRight (juce::jmin (120, juce::jmax (0, tempoArea.getWidth()))).reduced (0, 1));
     tempoArea.removeFromRight (6);
-    pitchTimeBtn.setBounds (tempoArea.removeFromRight (juce::jmin (100, juce::jmax (0, tempoArea.getWidth()))).reduced (0, 4));
+    pitchTimeBtn.setBounds (tempoArea.removeFromRight (juce::jmin (130, juce::jmax (0, tempoArea.getWidth()))).reduced (0, 1));
 
     // Status sits in the caption row, so it can never overlap a control.
     constexpr int renderLabelWidth = 120;

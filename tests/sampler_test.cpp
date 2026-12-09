@@ -185,7 +185,10 @@ static void testPads()
 
     PadTable t;
     for (int i = 0; i < 4; ++i)
+    {
         t.pads[(size_t) i].cue = 0.5 * i;
+        t.pads[(size_t) i].mode = PadMode::Trigger; // this test is about one-shot playback; new pads default to Gate
+    }
     resolveEnds (t, 2.0);
     CHECK (std::abs (t.endSec[0] - 0.5) < 1e-9 && std::abs (t.endSec[3] - 2.0) < 1e-9, "ends resolve to the next cue");
 

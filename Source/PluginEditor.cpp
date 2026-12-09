@@ -243,7 +243,7 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     waveTools.onNudgeLeft = [this] { nudgeSelection (-1, juce::ModifierKeys::currentModifiers.isShiftDown()); };
     waveTools.onNudgeRight = [this] { nudgeSelection (1, juce::ModifierKeys::currentModifiers.isShiftDown()); };
     waveTools.onSelectAll = [this] {
-        proc.selectAll (proc.bank);
+        proc.selectAll (-1);
         refreshAll();
     };
     waveTools.onDelete = [this] { deleteSelection(); };
@@ -763,11 +763,11 @@ bool FlayrChopEditor::keyPressed (const juce::KeyPress& k)
         }
     }
     // Ctrl/Cmd+A: the SELECT ALL button's shortcut, so the inspector's multi-edit (pad mode, choke,
-    // reverse and so on) can be applied to a whole bank without clicking each pad.
-    if (k.getModifiers().isCommandDown()
-        && juce::CharacterFunctions::toLowerCase (k.getTextCharacter()) == 'a')
+    // reverse and so on) can be applied to every populated pad without clicking each one.
+    // (Ctrl+A arrives as a control character on Windows, so match the key code, not the text.)
+    if (k.getModifiers().isCommandDown() && ! k.getModifiers().isAltDown() && k.getKeyCode() == 'A')
     {
-        proc.selectAll (proc.bank);
+        proc.selectAll (-1);
         refreshAll();
         return true;
     }

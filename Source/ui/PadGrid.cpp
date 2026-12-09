@@ -327,9 +327,16 @@ void PadCell::mouseDown (const juce::MouseEvent& e)
     }
     if (! e.mods.isLeftButtonDown())
         return;
-    if (! e.mods.isAltDown() && (e.mods.isShiftDown() || e.mods.isCommandDown()))
+    if (! e.mods.isAltDown() && e.mods.isShiftDown() && ! e.mods.isCommandDown())
     {
-        select (true);
+        // Shift-click: every pad from the last one clicked to this one.
+        proc.selectRange (pad);
+        if (onSelect) onSelect();
+        return;
+    }
+    if (! e.mods.isAltDown() && e.mods.isCommandDown())
+    {
+        select (true); // Ctrl/Cmd-click toggles one pad
         return;
     }
     keepSelection = proc.isSelected (pad) && proc.getSelection().size() > 1;

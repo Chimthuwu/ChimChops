@@ -103,7 +103,8 @@ public:
     std::vector<int> getSelection() const;
     bool isSelected (int pad) const { return selection.test ((size_t) pad); }
     void select (int pad, bool additive, bool keepGroup = false);
-    void selectAll (int bank);
+    void selectAll (int bank);             // every populated pad in a bank; bank < 0: in every bank
+    void selectRange (int pad);            // shift-click: everything from the anchor pad to this one
 
     bool hasSample() const { return sample != nullptr; }
     const chop::LoadedSample* getSample() const { return sample.get(); }
@@ -192,6 +193,7 @@ public:
 
     // UI state, saved with the project.
     int selectedPad = 0;
+    int selectionAnchor = 0; // where a shift-click range starts: the last pad picked without shift
     int bank = 0;
     int chopModeUI = 0, chopCountUI = 16;
     bool snapUI = true;

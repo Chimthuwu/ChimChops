@@ -411,6 +411,23 @@ static void testPadStrips (const juce::File& wav)
 
     CHECK (proc.apvts.getParameter ("ott") != nullptr && proc.apvts.getRawParameterValue ("ott")->load() == 0.0f, "ott: the master OTT amount exists and starts off");
 
+    // New pads play while held; shift-click ranges; select-all spans every bank.
+    CHECK (chop::Pad {}.mode == chop::PadMode::Gate, "pads default to Gate");
+    proc.select (2, false);
+    proc.selectRange (6);
+    CHECK (proc.getSelection() == std::vector<int> ({ 2, 3, 4, 5, 6 }) && proc.selectedPad == 6, "shift-click selects 2..6");
+    proc.selectRange (0);
+    CHECK (proc.getSelection() == std::vector<int> ({ 0, 1, 2 }), "the range keeps its anchor and can run backwards");
+    proc.select (9, false);
+    proc.select (11, true);
+    proc.selectRange (13);
+    CHECK (proc.getSelection() == std::vector<int> ({ 11, 12, 13 }), "a ctrl-click starts a new range");
+    proc.selectAll (-1);
+    int populated = 0;
+    for (int i = 0; i < chop::kNumPads; ++i)
+        populated += proc.getPad (i).hasCue() ? 1 : 0;
+    CHECK ((int) proc.getSelection().size() == populated && populated > 0, "select all picks every populated pad (%d)", populated);
+
     // Settings on a pad survive save/restore and undo/redo.
     chop::PadFx fx;
     fx.out = 4;

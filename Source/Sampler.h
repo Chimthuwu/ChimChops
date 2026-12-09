@@ -58,7 +58,7 @@ struct Pad
     float filter = 0.0f;    // per-pad filter: -1 low-pass .. 0 off .. +1 high-pass
     float attackMs = 1.0f;
     float releaseMs = 40.0f;
-    PadMode mode = PadMode::Trigger;
+    PadMode mode = PadMode::Gate; // pads play while held (and fade on release) unless set otherwise
     bool reverse = false;
     int choke = 0;          // 0 = none, otherwise pads in the same group cut each other
     uint32_t stemMask = 0xffffffffu;
