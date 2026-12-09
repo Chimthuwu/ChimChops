@@ -414,6 +414,15 @@ bool FlayrChopEditor::keyPressed (const juce::KeyPress& k)
         deleteSelection();
         return true;
     }
+    // Ctrl/Cmd+A: the SELECT ALL button's shortcut, so the inspector's multi-edit (pad mode, choke,
+    // reverse and so on) can be applied to a whole bank without clicking each pad.
+    if (k.getModifiers().isCommandDown()
+        && juce::CharacterFunctions::toLowerCase (k.getTextCharacter()) == 'a')
+    {
+        proc.selectAll (proc.bank);
+        refreshAll();
+        return true;
+    }
     // Pad keys are handled in keyStateChanged (they need key-up too).
     const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
     for (int i = 0; i < kPadsPerBank; ++i)
