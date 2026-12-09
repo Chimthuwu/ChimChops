@@ -95,4 +95,26 @@ void removeStalePartFiles (const juce::File& folder, const juce::String& prefix)
 
 // Writes a stereo buffer as 24-bit WAV.
 bool writeWav (const juce::File&, const Stereo&, double rate, int start = 0, int length = -1);
+
+// Writes a 24-bit stereo WAV a block at a time, so an export never has to hold the whole slice in
+// memory. A half-written file is deleted unless finish() succeeded. Off the audio thread only.
+class WavStream
+{
+public:
+    WavStream (const juce::File&, double sampleRate);
+    ~WavStream();
+
+    bool isOpen() const noexcept { return writer != nullptr; }
+    bool write (const float* left, const float* right, int numSamples);
+    bool finish();
+
+private:
+    juce::File file;
+    std::unique_ptr<juce::OutputStream> stream;
+    std::unique_ptr<juce::AudioFormatWriter> writer;
+    std::vector<float> cleanL, cleanR; // reused per block; sized on the first write
+    bool finished = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (WavStream)
+};
 } // namespace chop

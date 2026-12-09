@@ -38,7 +38,7 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     transport.onLoad = [this] { choosFile(); };
     transport.onExport = [this] { showExportMenu(); };
     transport.onPlayToggle = [this] { togglePlay(); };
-    transport.onCancel = [this] { proc.cancelStems(); };
+    transport.onCancel = [this] { proc.cancelWork(); };
 
     addAndMakeVisible (analysis);
     analysis.onChanged = [this] { refreshAll(); };
@@ -600,16 +600,12 @@ void FlayrChopEditor::showExportMenu()
                                   const auto dir = fc.getResult();
                                   if (dir == juce::File())
                                       return;
-                                  bool ok = true;
+                                  // The worker renders and writes in blocks; the UI stays live and
+                                  // the Cancel button stops it between blocks and files.
                                   if (r == 1 || r == 2)
-                                      ok = proc.exportAll (dir, r == 2);
+                                      proc.exportAll (dir, r == 2, true);
                                   else
-                                      for (int i = proc.bank * kPadsPerBank; i < (proc.bank + 1) * kPadsPerBank; ++i)
-                                          if (proc.getPad (i).hasCue())
-                                              ok = proc.exportSlice (i, dir).existsAsFile() && ok;
-                                  proc.setStatus (ok ? "Exported to " + dir.getFullPathName() : "Export failed");
-                                  if (ok)
-                                      dir.revealToUser();
+                                      proc.exportBank (dir, proc.bank, true);
                               });
     });
 }

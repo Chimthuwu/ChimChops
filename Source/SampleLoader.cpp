@@ -805,4 +805,53 @@ bool writeWav (const juce::File& file, const Stereo& s, double rate, int start, 
     }
     return true;
 }
+
+WavStream::WavStream (const juce::File& f, double sampleRate) : file (f)
+{
+    file.deleteFile();
+    stream = std::make_unique<juce::FileOutputStream> (file);
+    const auto* out = dynamic_cast<juce::FileOutputStream*> (stream.get());
+    if (out == nullptr || ! out->openedOk())
+        return;
+    juce::WavAudioFormat wav;
+    writer = wav.createWriterFor (stream, writerOptions (sampleRate));
+}
+
+WavStream::~WavStream()
+{
+    // A cancelled or failed export must not leave something that looks like a finished file.
+    if (! finished)
+    {
+        writer.reset();
+        file.deleteFile();
+    }
+}
+
+bool WavStream::write (const float* left, const float* right, int numSamples)
+{
+    if (writer == nullptr || finished || numSamples <= 0)
+        return writer != nullptr && ! finished;
+    if ((int) cleanL.size() < numSamples)
+    {
+        cleanL.resize ((size_t) numSamples);
+        cleanR.resize ((size_t) numSamples);
+    }
+    // Non-finite samples would reach the writer's float-to-integer conversion (undefined
+    // behaviour) and make a broken file.
+    const auto clean = [] (float x) { return std::isfinite (x) ? juce::jlimit (-1.0f, 1.0f, x) : 0.0f; };
+    std::transform (left, left + numSamples, cleanL.begin(), clean);
+    std::transform (right, right + numSamples, cleanR.begin(), clean);
+    const float* ch[2] = { cleanL.data(), cleanR.data() };
+    return writer->writeFromFloatArrays (ch, 2, numSamples);
+}
+
+bool WavStream::finish()
+{
+    if (writer == nullptr || finished)
+        return finished;
+    writer.reset(); // flushes and rewrites the header with the real length
+    stream.reset();
+    finished = file.existsAsFile() && file.getSize() > 44;
+    return finished;
+}
 } // namespace chop

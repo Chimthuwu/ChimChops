@@ -187,15 +187,13 @@ void PadInspector::editPad (const std::function<void (Pad&)>& fn)
 {
     if (updating)
         return;
-    // Every selected pad gets the same change (multi-edit).
-    for (int i : proc.getSelection())
-    {
-        auto p = proc.getPad (i);
-        if (! p.hasCue() && i != primaryPad())
-            continue;
-        fn (p);
-        proc.setPad (i, p);
-    }
+    // Every selected pad gets the same change, empty pads included: their settings are real pad
+    // state (saved with the project), and the selection must mean what it shows. One snapshot is
+    // published for the whole gesture.
+    auto selection = proc.getSelection();
+    if (selection.empty())
+        selection.push_back (primaryPad());
+    proc.updatePads (selection, fn);
     refresh();
     if (onChanged) onChanged();
 }

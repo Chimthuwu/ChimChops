@@ -281,7 +281,7 @@ public:
         filterSmoothed = 0.0f;
     }
 
-    void noteOn (int note, float velocity, const Context& c)
+    void noteOn (int note, float velocity, const Context& c, int channel = 1)
     {
         if (c.rendered == nullptr || c.pads == nullptr || c.rendered->length() == 0)
             return;
@@ -310,7 +310,7 @@ public:
                 continue;
             const bool samePad = v.pad == pad && ! c.g.keysMode;
             const bool group = p.choke != 0 && v.choke == p.choke;
-            const bool sameKey = c.g.keysMode && v.note == note;
+            const bool sameKey = c.g.keysMode && v.note == note && v.channel == channel;
             if (c.g.mono || samePad || group || sameKey)
                 v.fastRelease (sr);
         }
@@ -326,6 +326,7 @@ public:
         v = Voice {};
         v.active = true;
         v.note = note;
+        v.channel = channel;
         v.pad = pad;
         v.choke = p.choke;
         v.mode = p.mode;
@@ -441,18 +442,68 @@ public:
         return preview.rendered != nullptr ? preview.pos / preview.rendered->positionsPerSecond : 0.0;
     }
 
-    void noteOff (int note)
+    // Note identity is channel + number: two channels playing the same note must not release each
+    // other's voices.
+    void noteOff (int note, int channel = 1)
     {
         for (auto& v : voices)
-            if (v.active && v.note == note && ! v.released && v.mode != PadMode::Trigger)
-                v.release();
+            if (v.active && v.note == note && v.channel == channel && ! v.released && v.mode != PadMode::Trigger)
+            {
+                if (pedalDown)
+                    v.pedalHeld = true; // released when the pedal comes up
+                else
+                    v.release();
+            }
     }
 
-    void allNotesOff()
+    void setSustain (bool down)
     {
+        if (pedalDown == down)
+            return;
+        pedalDown = down;
+        if (! pedalDown)
+            for (auto& v : voices)
+                if (v.active && v.pedalHeld && ! v.released)
+                {
+                    v.pedalHeld = false;
+                    v.release();
+                }
+    }
+
+    // channel 0 means every channel (the transport's own all-notes-off).
+    void allNotesOff (int channel = 0)
+    {
+        if (channel == 0)
+            pedalDown = false;
         for (auto& v : voices)
-            if (v.active)
+            if (v.active && (channel == 0 || v.channel == channel))
+            {
+                v.pedalHeld = false;
                 v.fastRelease (sr);
+            }
+    }
+
+    // How much audio can still come out: the longest ringing voice (or the transport) plus its
+    // release. Capped, because looped pads would otherwise report forever.
+    double tailSeconds() const
+    {
+        double t = 0.0;
+        for (const auto& v : voices)
+        {
+            if (! v.active)
+                continue;
+            double rem = 0.0;
+            if (! v.released)
+                rem = v.mode == PadMode::Loop
+                          ? 10.0
+                          : std::max (0.0, std::abs (v.endPos - v.pos) / std::max (1e-9, std::abs (v.inc)))
+                                / std::max (1.0, sr);
+            t = std::max (t, rem + (double) v.releaseSamples / std::max (1.0, sr));
+        }
+        if (preview.active && ! preview.released)
+            t = std::max (t, std::abs (preview.endPos - preview.pos) / std::max (1e-9, std::abs (preview.inc))
+                                   / std::max (1.0, sr));
+        return std::min (t, 30.0);
     }
 
     void render (float* outL, float* outR, int n, const Context& c)
@@ -562,8 +613,8 @@ public:
 private:
     struct Voice
     {
-        bool active = false, released = false, reverse = false, useFull = true;
-        int note = -1, pad = -1, choke = 0;
+        bool active = false, released = false, reverse = false, useFull = true, pedalHeld = false;
+        int note = -1, channel = 1, pad = -1, choke = 0;
         PadMode mode = PadMode::Trigger;
         uint64_t age = 0, renderedGen = 0, keysGen = 0, padRendersGen = 0;
         const Rendered* rendered = nullptr;
@@ -746,6 +797,7 @@ private:
     }
 
     double sr = 48000.0;
+    bool pedalDown = false; // sustain (CC64): note-offs wait until the pedal comes up
     std::array<Voice, kMaxVoices> voices {};
     Voice preview {};
     std::array<detail::Svf, 2> filt {};

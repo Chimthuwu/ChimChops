@@ -2,6 +2,7 @@
 // sample is missing or still loading, and a normal loaded save keeps the live model.
 #include "PluginProcessor.h"
 
+#include <cmath>
 #include <cstdio>
 
 static int failures = 0, checks = 0;
@@ -70,6 +71,50 @@ static juce::File writeWav (const juce::File& f, double seconds)
     if (w != nullptr)
         w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
     return f;
+}
+
+static juce::File writeAs (const juce::File& f, juce::AudioFormat& format, const juce::AudioBuffer<float>& buf, double sr)
+{
+    f.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (f);
+    auto w = format.createWriterFor (stream, juce::AudioFormatWriterOptions {}.withSampleRate (sr).withNumChannels (2).withBitsPerSample (16));
+    if (w != nullptr && ! w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples()))
+        return {};
+    return f;
+}
+
+// Every format the README advertises is really decoded by the loader on this platform (audit #11),
+// not merely recognised by its extension.
+static void testFormats (const juce::File& dir)
+{
+    juce::AudioBuffer<float> buf (2, 4800);
+    for (int i = 0; i < buf.getNumSamples(); ++i)
+    {
+        const float v = 0.25f * (float) std::sin (2.0 * 3.14159265 * i / 48.0);
+        buf.setSample (0, i, v);
+        buf.setSample (1, i, v);
+    }
+
+    struct { const char* ext; juce::AudioFormat* format; } cases[] = {
+        { "wav", new juce::WavAudioFormat() },
+        { "aiff", new juce::AiffAudioFormat() },
+        { "flac", new juce::FlacAudioFormat() },
+    };
+    for (auto& c : cases)
+    {
+        std::unique_ptr<juce::AudioFormat> owned (c.format);
+        const auto f = writeAs (dir.getChildFile (juce::String ("format.") + c.ext), *c.format, buf, 48000.0);
+        CHECK (f.existsAsFile(), "formats: could not write a test .%s", c.ext);
+        chop::LoadedSample loaded;
+        juce::String error;
+        const bool ok = f.existsAsFile() && chop::loadSample (f, loaded, error);
+        CHECK (ok, "formats: .%s did not load: %s", c.ext, error.toRawUTF8());
+        CHECK (ok && std::abs (loaded.lengthSec() - 0.1) < 0.002, "formats: .%s length %.3f", c.ext,
+               ok ? loaded.lengthSec() : 0.0);
+        CHECK (ok && std::abs (loaded.fileRate - 48000.0) < 1e-6, "formats: .%s rate %.0f", c.ext,
+               ok ? loaded.fileRate : 0.0);
+    }
+    std::printf ("formats: chooser accepts %s\n", chop::audioFileWildcards().joinIntoString (";").toRawUTF8());
 }
 
 // A saved project, as a host would hand it back.
@@ -359,6 +404,149 @@ int main()
         else
         {
             CHECK (false, "appearance: could not parse the test state");
+        }
+    }
+
+    {
+        // Empty pads keep their settings (audit #1): the inspector and grid let you configure a pad
+        // before it has a sample, so saving must not drop it. A multi-edit reaches every selected
+        // pad, empty ones included, and publishes one snapshot (audit #2, #5).
+        FlayrChopProcessor a;
+        a.loadFile (wav);
+        CHECK (waitLoaded (a), "empty pads: never loaded");
+        CHECK (! a.getPad (40).hasCue(), "empty pads: slot 40 should be empty");
+
+        chop::Pad p = a.getPad (40);
+        p.favorite = true;
+        p.mode = chop::PadMode::Gate;
+        p.pan = 0.5f;
+        p.choke = 3;
+        p.stemMask = 0x3u;
+        p.attackMs = 12.0f;
+        a.setPad (40, p);
+
+        const auto gen0 = a.padPublicationGen();
+        a.updatePads ({ 20, 21, 40, 41 }, [] (chop::Pad& q) {
+            q.gainDb = 3.0f;
+            q.favorite = true;
+        });
+        CHECK (a.padPublicationGen() == gen0 + 1, "batch edit published %llu snapshots",
+               (unsigned long long) (a.padPublicationGen() - gen0));
+        for (int i : { 20, 21, 40, 41 })
+            CHECK (near (a.getPad (i).gainDb, 3.0) && a.getPad (i).favorite, "batch edit missed pad %d", i);
+        CHECK (! a.getPad (20).hasCue() && ! a.getPad (41).hasCue(), "batch edit should reach empty pads");
+        CHECK (near (a.getPad (0).gainDb, 0.0), "batch edit touched an unselected pad");
+
+        FlayrChopProcessor b;
+        reopen (a, b);
+        CHECK (waitLoaded (b), "empty pads: the reopened copy never loaded");
+        const auto q = b.getPad (40);
+        CHECK (! q.hasCue(), "empty pads: slot 40 gained a cue on reopen");
+        CHECK (q.favorite && q.mode == chop::PadMode::Gate && near (q.pan, 0.5) && q.choke == 3
+                   && q.stemMask == 0x3u && near (q.attackMs, 12.0) && near (q.gainDb, 3.0),
+               "empty pads: settings lost on reopen (fav %d mode %d pan %.2f choke %d mask %u attack %.1f gain %.1f)",
+               (int) q.favorite, (int) q.mode, (double) q.pan, q.choke, (unsigned) q.stemMask, (double) q.attackMs,
+               (double) q.gainDb);
+        CHECK (near (b.getPad (41).gainDb, 3.0) && ! b.getPad (41).hasCue(),
+               "empty pads: a second slot was lost");
+        // Every slot survives, so a later edit anywhere is still saved.
+        const auto all = sampleOf (b).getNumChildren();
+        CHECK (all >= 64, "saved state has %d pad entries, expected all 64", all);
+    }
+
+    testFormats (dir);
+
+    {
+        // Export beats in step with playback (audit #3): an exported pad is rendered by the same
+        // sampler the plug-in plays, so gain, pan, filter, reverse and the attack are all in the file.
+        FlayrChopProcessor a;
+        a.loadFile (wav);
+        CHECK (waitLoaded (a), "export: never loaded");
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        while ((a.currentRender() == nullptr || a.isRendering())
+               && juce::Time::getMillisecondCounterHiRes() - t0 < 30000)
+            pump (0.02);
+        CHECK (a.currentRender() != nullptr, "export: no render available");
+
+        chop::Pad p = a.getPad (2);
+        p.cue = 0.4;
+        p.end = 1.2;
+        p.gainDb = -6.0f;
+        p.pan = 0.5f;
+        p.filter = 0.6f;
+        p.attackMs = 20.0f;
+        p.releaseMs = 30.0f;
+        p.reverse = true;
+        p.mode = chop::PadMode::Trigger;
+        a.setPad (2, p);
+        pump (0.05);
+
+        const auto file = a.exportSlice (2, dir.getChildFile ("exported"));
+        CHECK (file.existsAsFile(), "export: no file written");
+
+        // The same pad, triggered through processBlock as a host would.
+        a.prepareToPlay (48000.0, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, chop::kFirstPadNote + 2, (juce::uint8) 127), 0);
+        const int liveLength = (int) (2.0 * 48000.0);
+        juce::AudioBuffer<float> live (2, liveLength);
+        live.clear();
+        for (int pos = 0; pos < liveLength; pos += 512)
+        {
+            const int n = juce::jmin (512, liveLength - pos);
+            juce::AudioBuffer<float> blk (live.getArrayOfWritePointers(), 2, pos, n);
+            a.processBlock (blk, midi);
+            midi.clear();
+        }
+
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (file));
+        CHECK (rd != nullptr, "export: the file can't be read back");
+        if (rd != nullptr)
+        {
+            CHECK (std::abs (rd->sampleRate - 48000.0) < 1e-6, "export: rate %.0f", rd->sampleRate);
+            juce::AudioBuffer<float> out (2, (int) rd->lengthInSamples);
+            rd->read (&out, 0, (int) rd->lengthInSamples, 0, true, true);
+            const int n = juce::jmin (liveLength, out.getNumSamples());
+            double peak = 0.0, diff = 0.0, channels = 0.0;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < n; ++i)
+                {
+                    const double e = out.getSample (ch, i);
+                    peak = std::max (peak, std::abs (e));
+                    diff = std::max (diff, std::abs (e - (double) live.getSample (ch, i)));
+                }
+            for (int i = 0; i < n; ++i)
+                channels = std::max (channels, std::abs ((double) out.getSample (0, i) - (double) out.getSample (1, i)));
+            CHECK (peak > 0.01, "export: silent file (peak %.4f)", peak);
+            CHECK (diff < 0.002, "export differs from playback by %.5f (peak %.3f)", diff, peak);
+            CHECK (channels > 0.01, "export lost the pad's pan (channels differ by %.4f)", channels);
+
+            // Mono output is supported, and is the stereo mix summed (audit #9).
+            juce::AudioProcessor::BusesLayout mono; // the instrument declares one output bus
+            mono.outputBuses.add (juce::AudioChannelSet::mono());
+            CHECK (a.checkBusesLayoutSupported (mono), "mono output layout rejected");
+            CHECK (a.setBusesLayout (mono), "mono output layout not accepted");
+            a.prepareToPlay (48000.0, 512);
+            juce::MidiBuffer monoMidi;
+            monoMidi.addEvent (juce::MidiMessage::noteOn (1, chop::kFirstPadNote + 2, (juce::uint8) 127), 0);
+            // The whole slice: with the pad reversed, its first 0.1 s are the tail of the source.
+            const int monoLength = 38400;
+            juce::AudioBuffer<float> m (1, monoLength);
+            m.clear();
+            a.processBlock (m, monoMidi);
+            double monoPeak = 0.0;
+            for (int i = 0; i < monoLength; ++i)
+                monoPeak = std::max (monoPeak, std::abs ((double) m.getSample (0, i)));
+            CHECK (std::isfinite (monoPeak) && monoPeak > 0.01, "mono output: silent or not finite (peak %.6f)", monoPeak);
+
+            // (The mono callback sums the stereo pair per sample, so a panned pad must not collapse to
+            // one channel; the level is the only thing a fresh run can fairly be compared on.)
+            double monoSum = 0.0;
+            for (int i = 0; i < monoLength; ++i)
+                monoSum += std::abs ((double) m.getSample (0, i));
+            CHECK (monoSum > 1.0, "mono output is empty");
         }
     }
 

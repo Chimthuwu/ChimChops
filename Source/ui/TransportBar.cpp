@@ -51,17 +51,17 @@ void TransportBar::refresh()
     fileLabel.setTooltip (proc.hasSample() ? proc.getSample()->file.getFullPathName() : juce::String());
 
     const auto busy = proc.getBusy();
-    const bool separating = busy == FlayrChopProcessor::Busy::Separating;
+    const bool cancellable = busy == FlayrChopProcessor::Busy::Separating || busy == FlayrChopProcessor::Busy::Exporting;
     const bool working = busy != FlayrChopProcessor::Busy::None;
-    progressValue = separating ? proc.getProgress() : -1.0;
+    progressValue = cancellable ? proc.getProgress() : -1.0;
     if (progressBar.isVisible() != working)
     {
         progressBar.setVisible (working);
         resized();
     }
-    if (cancelBtn.isVisible() != separating)
+    if (cancelBtn.isVisible() != cancellable)
     {
-        cancelBtn.setVisible (separating);
+        cancelBtn.setVisible (cancellable);
         resized();
     }
     if (progressBar.isVisible())

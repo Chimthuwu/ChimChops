@@ -29,7 +29,9 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    // A pad in Trigger mode keeps sounding after note-off, so the host is told how much audio can
+    // still come out (updated from the voices on the audio thread, capped).
+    double getTailLengthSeconds() const override { return tailEstimate.load (std::memory_order_relaxed); }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -56,7 +58,7 @@ public:
 
     //==============================================================================
     // Message thread API for the editor.
-    enum class Busy { None, Loading, Separating };
+    enum class Busy { None, Loading, Separating, Exporting };
 
     void loadFile (const juce::File&);
     void separateStems();
@@ -112,6 +114,11 @@ public:
 
     chop::Pad getPad (int i) const { return pads[(size_t) i]; }
     void setPad (int i, const chop::Pad&);
+    // Applies one edit to every pad in the list and publishes a single snapshot: a multi-pad
+    // gesture must not allocate and notify once per pad.
+    void updatePads (const std::vector<int>& which, const std::function<void (chop::Pad&)>& edit);
+    // Generation of the published pad table: one batch edit is one publication.
+    uint64_t padPublicationGen() const { const auto* t = padTable.get(); return t != nullptr ? t->gen : 0; }
     void setCue (int pad, double seconds); // snaps to the nearest transient when snap is on
     double padEnd (int pad) const;          // resolved end in seconds
     int padAtTime (double seconds) const;   // which pad's slice contains this time (-1 none)
@@ -135,8 +142,13 @@ public:
 
     // Current audio for exports and drag-out (message thread).
     const chop::Rendered* currentRender() const { return rendered.get(); }
+    // One pad, rendered through the same sampler the plug-in plays with (so the file sounds like what
+    // was auditioned) and written block by block. Synchronous: used by drag-to-export.
     juce::File exportSlice (int pad, const juce::File& folder);
-    bool exportAll (const juce::File& folder, bool stems);
+    // Track and bank exports run on the worker when async is true, with progress and cancellation.
+    bool exportAll (const juce::File& folder, bool stems, bool async = false);
+    bool exportBank (const juce::File& folder, int bankIndex, bool async = false);
+    void cancelWork();
 
     // UI state, saved with the project.
     int selectedPad = 0;
@@ -153,6 +165,10 @@ public:
     chop::Sampler sampler;
     std::atomic<double> hostBpm { 0.0 };
     std::atomic<bool> hostPlaying { false };
+    std::atomic<double> tailEstimate { 0.0 };
+
+    // Mono output is rendered here and mixed down; sized in prepareToPlay, never on the audio thread.
+    std::vector<float> monoScratch;
 
 private:
     void timerCallback() override;
@@ -161,6 +177,7 @@ private:
     chop::RenderSettings currentRenderSettings() const;
     chop::Globals readGlobals() const;
     void runJob (std::function<void()> job);
+    bool runExportJob (std::function<bool()> body, const juce::File& folder);
     void applyLoaded (std::shared_ptr<chop::LoadedSample>, bool keepPads);
     void applyRefined (const std::shared_ptr<chop::LoadedSample>&, const chop::analysis::Result&);
     void handleMidi (const juce::MidiMessage&, int sampleOffset, double ppqAtBlock, double bpm, bool playing, int blockSize);
@@ -235,7 +252,7 @@ private:
     std::array<std::pair<int, bool>, 256> uiNotes {};
 
     // Quantized hits waiting for the grid.
-    struct Pending { int note = -1; float velocity = 0; int64_t samplesLeft = 0; bool releaseAfter = false; };
+    struct Pending { int note = -1; float velocity = 0; int64_t samplesLeft = 0; bool releaseAfter = false; int channel = 1; };
     std::array<Pending, 64> pending {};
     std::array<bool, 128> held {};
 

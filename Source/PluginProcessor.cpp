@@ -180,13 +180,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout FlayrChopProcessor::createLa
 
 bool FlayrChopProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    // Mono and stereo tracks both work: mono hosts get the stereo mix summed to one channel.
+    if (layouts.outputBuses.isEmpty())
+        return false;
+    const auto out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
 }
 
-void FlayrChopProcessor::prepareToPlay (double sampleRate, int)
+void FlayrChopProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     sampler.prepare (sampleRate);
     hostRate = sampleRate;
+    monoScratch.assign ((size_t) juce::jmax (1024, samplesPerBlock), 0.0f);
+    tailEstimate.store (0.0, std::memory_order_relaxed);
     for (auto& p : pending)
         p = Pending {};
     held.fill (false);
@@ -230,9 +236,9 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
     const int n = buffer.getNumSamples();
-    // Only stereo is offered (isBusesLayoutSupported), but a host can still hand over fewer channels
-    // (or an empty block): render nothing rather than write through a channel that isn't there.
-    if (buffer.getNumChannels() < 2 || n <= 0)
+    // Mono and stereo are both offered (isBusesLayoutSupported), but a host can still hand over no
+    // channels (or an empty block): render nothing rather than write through a channel that isn't there.
+    if (buffer.getNumChannels() < 1 || n <= 0)
         return;
 
     double bpm = 0.0, ppq = 0.0;
@@ -306,11 +312,26 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
                            0);
     }
 
+    const int numOut = buffer.getNumChannels();
+    const bool monoOut = numOut == 1;
     float* L = buffer.getWritePointer (0);
-    float* R = buffer.getWritePointer (1);
+    float* R = monoOut ? monoScratch.data() : buffer.getWritePointer (1);
+    // Mono hosts: render the stereo pair into channel 0 and a scratch tail, then sum. Chunked so a
+    // host block larger than the prepared size can never overrun the scratch buffer.
     auto renderTo = [&] (int from, int to) {
-        if (to > from)
-            sampler.render (L + from, R + from, to - from, c);
+        while (to > from)
+        {
+            const int chunk = monoOut ? juce::jmin (to - from, (int) monoScratch.size()) : to - from;
+            if (monoOut)
+            {
+                sampler.render (L + from, monoScratch.data(), chunk, c);
+                for (int i = 0; i < chunk; ++i)
+                    L[from + i] = 0.5f * (L[from + i] + monoScratch[(size_t) i]);
+            }
+            else
+                sampler.render (L + from, R + from, chunk, c);
+            from += chunk;
+        }
     };
 
     // Events in time order: pending quantized hits and incoming MIDI.
@@ -329,9 +350,9 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             const int at = (int) juce::jlimit<int64_t> (cursor, until, p.samplesLeft);
             renderTo (cursor, at);
             cursor = at;
-            sampler.noteOn (p.note, p.velocity, c);
+            sampler.noteOn (p.note, p.velocity, c, p.channel);
             if (p.releaseAfter)
-                sampler.noteOff (p.note);
+                sampler.noteOff (p.note, p.channel);
             p = Pending {};
         }
     };
@@ -376,35 +397,43 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
                     cueHits[(size_t) scope.startIndex2] = { padHit, cueAt };
                 continue;
             }
+            const int channel = juce::jlimit (1, 16, msg.getChannel());
             if (delay <= 0)
-                sampler.noteOn (note, msg.getFloatVelocity(), c);
+                sampler.noteOn (note, msg.getFloatVelocity(), c, channel);
             else
                 for (auto& p : pending)
                     if (p.note < 0)
                     {
-                        p = { note, msg.getFloatVelocity(), at + delay, false };
+                        p = { note, msg.getFloatVelocity(), at + delay, false, channel };
                         break;
                     }
         }
         else if (msg.isNoteOff())
         {
             const int note = msg.getNoteNumber();
+            const int channel = juce::jlimit (1, 16, msg.getChannel());
             held[(size_t) note] = false;
             bool waiting = false;
             for (auto& p : pending)
-                if (p.note == note)
+                if (p.note == note && p.channel == channel)
                 {
                     p.releaseAfter = true;
                     waiting = true;
                 }
             if (! waiting)
-                sampler.noteOff (note);
+                sampler.noteOff (note, channel);
+        }
+        else if (msg.isControllerOfType (64))
+        {
+            // Sustain: note-offs are held until the pedal comes up (>= 64 is down, per the MIDI spec).
+            sampler.setSustain (msg.getControllerValue() >= 64);
         }
         else if (msg.isAllNotesOff() || msg.isAllSoundOff())
         {
-            sampler.allNotesOff();
+            sampler.allNotesOff (msg.getChannel());
             for (auto& p : pending)
-                p = Pending {};
+                if (p.channel == msg.getChannel())
+                    p = Pending {};
         }
     }
     firePendingUntil (n);
@@ -413,9 +442,9 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     // Last line of defence for the host: never hand it NaN, inf or a blast. Anything non-finite is
     // silenced and the filter state (where it would otherwise stick) starts over.
     bool nonFinite = false;
-    for (int ch = 0; ch < 2; ++ch)
+    for (int ch = 0; ch < numOut; ++ch)
     {
-        float* x = ch == 0 ? L : R;
+        float* x = buffer.getWritePointer (ch);
         for (int i = 0; i < n; ++i)
         {
             if (! std::isfinite (x[i]))
@@ -434,6 +463,9 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         if (const int fv = sampler.followVoice.load (std::memory_order_relaxed); fv >= 0)
             if (sampler.views[(size_t) fv].pad.load (std::memory_order_relaxed) >= 0)
                 idlePlayhead.store ((double) sampler.views[(size_t) fv].sourceSec.load (std::memory_order_relaxed), std::memory_order_relaxed);
+
+    // What the host should render past a note-off: the longest ringing one-shot plus its release.
+    tailEstimate.store (sampler.tailSeconds(), std::memory_order_relaxed);
 
     // Hits still waiting move one block closer.
     for (auto& p : pending)
@@ -478,6 +510,23 @@ void FlayrChopProcessor::setPad (int i, const Pad& p)
         return;
     pads[(size_t) i] = p;
     publishPads();
+}
+
+void FlayrChopProcessor::updatePads (const std::vector<int>& which, const std::function<void (Pad&)>& edit)
+{
+    const double length = sample ? sample->lengthSec() : 0.0;
+    bool any = false;
+    for (int i : which)
+    {
+        if (! juce::isPositiveAndBelow (i, kNumPads))
+            continue;
+        auto p = pads[(size_t) i];
+        edit (p);
+        pads[(size_t) i] = sanitise (p, length);
+        any = true;
+    }
+    if (any)
+        publishPads(); // one immutable snapshot and one notification for the whole gesture
 }
 
 void FlayrChopProcessor::setCue (int pad, double seconds)
@@ -1031,19 +1080,72 @@ void FlayrChopProcessor::separateStems()
             });
             return;
         }
+        // Separation is only the middle of the job: the stages after it are long too, so Cancel has
+        // to be honoured between (and, where it can, inside) them rather than only by libdemucs.
+        auto postStatus = [this] (const juce::String& text) {
+            std::lock_guard<std::mutex> lock (inboxMutex);
+            inbox.push_back ([this, text] {
+                status = text;
+                sendChangeMessage();
+            });
+        };
+        auto postCancelled = [this, postStatus] {
+            postStatus ("Stem separation cancelled");
+            std::lock_guard<std::mutex> lock (inboxMutex);
+            inbox.push_back ([this] { busy = Busy::None; sendChangeMessage(); });
+        };
+        if (cancelJob.load())
+        {
+            postCancelled();
+            return;
+        }
+
+        postStatus ("Building stems...");
+        progress = 0.85f;
         std::vector<StereoPtr> stemBufs;
         juce::StringArray names;
         for (size_t i = 0; i < sep.audio.size() && (int) i < kMaxStems; ++i)
         {
+            if (cancelJob.load())
+            {
+                postCancelled();
+                return;
+            }
             auto st = std::make_shared<Stereo>();
             st->l = std::move (sep.audio[i][0]);
             st->r = std::move (sep.audio[i][1]);
             stemBufs.push_back (st);
             names.add (sep.names[i]);
         }
+
+        // The cache only ever gains a complete entry: saveCachedStems writes .part files and renames
+        // them at the end, so a cancel here leaves nothing that looks like a valid cache.
+        postStatus ("Saving stems...");
+        progress = 0.9f;
         saveCachedStems (s->cacheFile, s->fileRate, stemBufs, names);
+        if (cancelJob.load())
+        {
+            postCancelled();
+            return;
+        }
+
+        postStatus ("Building the mix...");
+        progress = 0.94f;
         auto src = buildSource (*s, stemBufs, rate, (uint64_t) juce::Time::currentTimeMillis());
+        if (cancelJob.load())
+        {
+            postCancelled();
+            return;
+        }
+
+        postStatus ("Analysing stems...");
+        progress = 0.97f;
         const auto refined = analyseFromStems (*s, stemBufs, names);
+        if (cancelJob.load())
+        {
+            postCancelled();
+            return;
+        }
 
         std::lock_guard<std::mutex> lock (inboxMutex);
         inbox.push_back ([this, s, names, src, rate, refined] {
@@ -1066,6 +1168,21 @@ void FlayrChopProcessor::cancelStems()
 {
     if (busy == Busy::Separating)
         cancelJob = true;
+}
+
+void FlayrChopProcessor::cancelWork()
+{
+    // The Cancel button serves both long jobs; the worker notices between stages and blocks.
+    if (busy == Busy::Separating)
+    {
+        cancelJob = true;
+        setStatus ("Cancelling...");
+    }
+    else if (busy == Busy::Exporting)
+    {
+        cancelJob = true;
+        setStatus ("Cancelling export...");
+    }
 }
 
 void FlayrChopProcessor::removeStems()
@@ -1455,73 +1572,174 @@ void FlayrChopProcessor::keyShiftPad (int sourcePad, int firstPad)
 }
 
 //==============================================================================
+namespace
+{
+// Renders one pad through the *same* sampler the plug-in plays with, block by block. That is what
+// keeps an exported slice identical to what was auditioned: key shift / time stretch (the pad's own
+// render when it is ready), stem mask and levels, reverse, gain, pan, filter and the attack/release
+// envelope all come from one implementation, not two.
+// Returns the frames written, or a negative value for "nothing to export", "cancelled" and "write failed".
+int renderPadOffline (const Rendered& r, const PadTable& t, const PadRenders* pr, const Globals& g, int pad,
+                      const std::atomic<bool>& cancel, const std::function<bool (const float*, const float*, int)>& write)
+{
+    if (! juce::isPositiveAndBelow (pad, kNumPads) || ! t.pads[(size_t) pad].hasCue() || r.length() == 0)
+        return -1;
+    const auto& p = t.pads[(size_t) pad];
+    const double sliceSec = juce::jmax (0.0, t.endSec[(size_t) pad] - p.cue);
+    // Twice the slice plus the release covers any pitch/stretch, and keeps a wrong render bounded.
+    const auto cap = (int64_t) ((sliceSec * 2.0 + 5.0) * r.sampleRate);
+
+    chop::Sampler sampler;
+    sampler.prepare (r.sampleRate);
+    chop::Context c;
+    c.rendered = &r;
+    c.pads = &t;
+    c.padRenders = pr;
+    c.g = g;
+    sampler.noteOn (kFirstPadNote + pad, 1.0f, c, 1);
+
+    constexpr int blockSize = 1024;
+    std::vector<float> l ((size_t) blockSize), rr ((size_t) blockSize);
+    int64_t done = 0;
+    while (sampler.activeVoices() > 0 && done < cap)
+    {
+        if (cancel.load())
+            return -2;
+        const int n = (int) std::min<int64_t> (blockSize, cap - done);
+        std::fill (l.begin(), l.begin() + n, 0.0f);
+        std::fill (rr.begin(), rr.begin() + n, 0.0f);
+        sampler.render (l.data(), rr.data(), n, c);
+        if (! write (l.data(), rr.data(), n))
+            return -3;
+        done += n;
+    }
+    return (int) done;
+}
+
+bool writeStereoStreamed (const juce::File& f, const Stereo& s, double rate, const std::atomic<bool>& cancel)
+{
+    WavStream w (f, rate);
+    if (! w.isOpen())
+        return false;
+    constexpr int block = 1 << 16;
+    for (int pos = 0; pos < s.size();)
+    {
+        if (cancel.load())
+            return false; // the partial file is removed by WavStream
+        const int n = std::min (block, s.size() - pos);
+        if (! w.write (s.l.data() + pos, s.r.data() + pos, n))
+            return false;
+        pos += n;
+    }
+    return w.finish();
+}
+} // namespace
+
 juce::File FlayrChopProcessor::exportSlice (int pad, const juce::File& folder)
 {
     const auto* r = rendered.get();
-    if (r == nullptr || sample == nullptr || ! pads[(size_t) pad].hasCue())
+    const auto* t = padTable.get();
+    if (r == nullptr || t == nullptr || sample == nullptr || ! juce::isPositiveAndBelow (pad, kNumPads)
+        || ! pads[(size_t) pad].hasCue())
         return {};
-    const auto& p = pads[(size_t) pad];
-    const int a = juce::jlimit (0, r->length(), (int) (p.cue * r->positionsPerSecond));
-    const int b = juce::jlimit (a, r->length(), (int) (padEnd (pad) * r->positionsPerSecond));
-    Stereo out;
-    out.resize (b - a);
-    const auto g = readGlobals();
-    const float gain = juce::Decibels::decibelsToGain (p.gainDb);
-    bool useStems = false;
-    for (int s = 0; s < (int) r->stems.size(); ++s)
-        useStems = useStems || std::abs ((((p.stemMask >> s) & 1u) ? g.stemGain[(size_t) s] : 0.0f) - 1.0f) > 1e-4f;
-    for (int i = a; i < b; ++i)
-    {
-        float l = 0, rr = 0;
-        if (useStems)
-            for (int s = 0; s < (int) r->stems.size(); ++s)
-            {
-                const float w = ((p.stemMask >> s) & 1u) ? g.stemGain[(size_t) s] : 0.0f;
-                l += w * r->stems[(size_t) s]->l[(size_t) i];
-                rr += w * r->stems[(size_t) s]->r[(size_t) i];
-            }
-        else
-        {
-            l = r->full->l[(size_t) i];
-            rr = r->full->r[(size_t) i];
-        }
-        const int o = p.reverse ? (b - 1 - i) : (i - a);
-        out.l[(size_t) o] = l * gain;
-        out.r[(size_t) o] = rr * gain;
-    }
-    // 3 ms fades so the exported slice never clicks.
-    const int fade = juce::jmin (out.size() / 2, (int) (0.003 * r->sampleRate));
-    for (int i = 0; i < fade; ++i)
-    {
-        const float w = (float) i / fade;
-        out.l[(size_t) i] *= w;
-        out.r[(size_t) i] *= w;
-        out.l[(size_t) (out.size() - 1 - i)] *= w;
-        out.r[(size_t) (out.size() - 1 - i)] *= w;
-    }
+
+    // Copies: a published snapshot can be retired by a new render while a long export runs. The audio
+    // buffers themselves stay alive through their shared pointers.
+    const Rendered rv = *r;
+    const PadTable tv = *t;
+    const auto* prs = padRendered.get();
+    const PadRenders pv = prs != nullptr ? *prs : PadRenders {};
+
     const auto name = juce::File::createLegalFileName (getFileName() + " - " + padName (pad) + " ("
                                                        + analysis::keyName (getTargetKey(), sampleMinor) + " "
                                                        + juce::String (getTargetBpm(), 1) + " BPM).wav");
     folder.createDirectory();
     const auto f = folder.getChildFile (name);
-    return writeWav (f, out, r->sampleRate) ? f : juce::File();
+    WavStream w (f, rv.sampleRate);
+    if (! w.isOpen())
+        return {};
+    const int frames = renderPadOffline (rv, tv, prs != nullptr ? &pv : nullptr, readGlobals(), pad, cancelJob,
+                                         [&w] (const float* l, const float* rr, int n) { return w.write (l, rr, n); });
+    if (frames <= 0 || ! w.finish())
+        return {};
+    return f;
 }
 
-bool FlayrChopProcessor::exportAll (const juce::File& folder, bool withStems)
+bool FlayrChopProcessor::runExportJob (std::function<bool()> body, const juce::File& folder)
 {
+    if (busy != Busy::None)
+    {
+        setStatus ("Wait for the current job to finish, then export again");
+        return false;
+    }
+    busy = Busy::Exporting;
+    progress.store (0.0f);
+    setStatus ("Exporting...");
+    runJob ([this, body = std::move (body), folder] {
+        const bool ok = body();
+        {
+            std::lock_guard<std::mutex> lock (inboxMutex);
+            inbox.push_back ([this, ok, folder] {
+                busy = Busy::None;
+                progress.store (0.0f);
+                setStatus (ok ? "Exported to " + folder.getFullPathName() : "Export failed or cancelled");
+            });
+        }
+    });
+    return true;
+}
+
+bool FlayrChopProcessor::exportAll (const juce::File& folder, bool withStems, bool async)
+{
+    if (async)
+        return runExportJob ([this, folder, withStems] { return exportAll (folder, withStems, false); }, folder);
+
     const auto* r = rendered.get();
     if (r == nullptr || sample == nullptr)
         return false;
+    const Rendered rv = *r;
     folder.createDirectory();
     const auto tag = " (" + juce::String (analysis::keyName (getTargetKey(), sampleMinor)) + " "
                      + juce::String (getTargetBpm(), 1) + " BPM)";
-    bool ok = writeWav (folder.getChildFile (juce::File::createLegalFileName (getFileName() + tag + ".wav")), *r->full, r->sampleRate);
+    const int total = withStems ? 1 + juce::jmin ((int) rv.stems.size(), stemNames.size()) : 1;
+    int done = 0;
+    bool ok = writeStereoStreamed (folder.getChildFile (juce::File::createLegalFileName (getFileName() + tag + ".wav")),
+                                   *rv.full, rv.sampleRate, cancelJob);
+    progress.store ((float) ++done / (float) total);
     if (withStems)
-        for (int s = 0; s < (int) r->stems.size() && s < stemNames.size(); ++s)
-            ok = writeWav (folder.getChildFile (juce::File::createLegalFileName (getFileName() + " - " + stemNames[s] + tag + ".wav")),
-                           *r->stems[(size_t) s], r->sampleRate)
+        for (int s = 0; s < (int) rv.stems.size() && s < stemNames.size(); ++s)
+        {
+            if (cancelJob.load())
+            {
+                progress.store (0.0f);
+                return false;
+            }
+            ok = writeStereoStreamed (folder.getChildFile (juce::File::createLegalFileName (getFileName() + " - " + stemNames[s] + tag + ".wav")),
+                                      *rv.stems[(size_t) s], rv.sampleRate, cancelJob)
                  && ok;
+            progress.store ((float) ++done / (float) total);
+        }
+    progress.store (0.0f);
     return ok;
+}
+
+bool FlayrChopProcessor::exportBank (const juce::File& folder, int bankIndex, bool async)
+{
+    if (async)
+        return runExportJob ([this, folder, bankIndex] { return exportBank (folder, bankIndex, false); }, folder);
+
+    const int first = juce::jlimit (0, kNumBanks - 1, bankIndex) * kPadsPerBank;
+    bool any = false;
+    for (int i = first; i < first + kPadsPerBank; ++i)
+    {
+        if (cancelJob.load())
+            break;
+        progress.store ((float) (i - first) / (float) kPadsPerBank);
+        if (pads[(size_t) i].hasCue() && exportSlice (i, folder).existsAsFile())
+            any = true;
+    }
+    progress.store (0.0f);
+    return any;
 }
 
 //==============================================================================
@@ -1584,11 +1802,11 @@ juce::ValueTree FlayrChopProcessor::buildSampleState() const
     s.setProperty ("minor", sampleMinor, nullptr);
     s.setProperty ("bpmFromUser", bpmFromUser, nullptr);
     s.setProperty ("keyFromUser", keyFromUser, nullptr);
+    // Every pad is saved, not only the ones with a cue: an empty pad can still carry a favourite,
+    // a mode, a choke group, gain and the rest, and losing that on save was silent data loss.
     for (int i = 0; i < kNumPads; ++i)
     {
         const auto& p = pads[(size_t) i];
-        if (! p.hasCue())
-            continue;
         juce::ValueTree t ("Pad");
         t.setProperty ("index", i, nullptr);
         t.setProperty ("cue", p.cue, nullptr);

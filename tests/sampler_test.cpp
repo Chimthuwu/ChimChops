@@ -233,6 +233,72 @@ static void testPads()
     CHECK (smp.activeVoices() == 0, "empty pad stays silent");
 }
 
+// Note identity is channel + note, and CC64 sustains until the pedal comes up (audit #6, #7).
+static void testNoteIdentityAndSustain()
+{
+    Published<Rendered> rendered;
+    auto r = std::make_unique<Rendered>();
+    r->full = tone (300.0, 2.0, 0.3);
+    r->positionsPerSecond = kSr;
+    rendered.publish (std::move (r));
+
+    PadTable t;
+    t.pads[0].cue = 0.0;
+    t.pads[0].mode = PadMode::Gate; // so a note-off releases it
+    t.pads[0].releaseMs = 1.0f;
+    resolveEnds (t, 2.0);
+
+    Sampler smp;
+    smp.prepare (kSr);
+    Context c;
+    c.rendered = rendered.get();
+    c.pads = &t;
+    c.g.velocity = 0.0f;
+
+    std::vector<float> l ((size_t) kSr), rr ((size_t) kSr);
+    const int note = kFirstPadNote;
+    auto render = [&] (int n) {
+        std::fill (l.begin(), l.begin() + n, 0.0f);
+        std::fill (rr.begin(), rr.begin() + n, 0.0f);
+        smp.render (l.data(), rr.data(), n, c);
+    };
+
+    // The same note on two channels: releasing one leaves the other ringing.
+    smp.noteOn (note, 1.0f, c, 1);
+    smp.noteOn (note, 1.0f, c, 2);
+    CHECK (smp.activeVoices() == 2, "two channels, %d voices", smp.activeVoices());
+    render (4800);
+    smp.noteOff (note, 1);
+    render (9600);
+    CHECK (smp.activeVoices() == 1, "channel 2's note-off released channel 1's voice (%d left)", smp.activeVoices());
+    CHECK (rms (l, 4800, 9600) > 0.01, "channel 2 still sounding, rms %.4f", rms (l, 4800, 9600));
+
+    // All-notes-off only obeys the channel it was sent on.
+    smp.allNotesOff (1);
+    render (9600);
+    CHECK (rms (l, 0, 9600) > 0.01, "all-notes-off on channel 1 silenced channel 2");
+    smp.noteOff (note, 2);
+    render (4800);
+    CHECK (smp.activeVoices() == 0, "both voices released (%d left)", smp.activeVoices());
+
+    // Sustain holds a note after its note-off, and releases it when the pedal comes up.
+    smp.prepare (kSr);
+    smp.noteOn (note, 1.0f, c, 1);
+    smp.setSustain (true);
+    smp.noteOff (note, 1);
+    render (9600);
+    CHECK (smp.activeVoices() == 1 && rms (l, 4800, 9600) > 0.01, "the pedal should hold the note");
+    smp.setSustain (false);
+    render (4800);
+    CHECK (smp.activeVoices() == 0, "pedal up should release (%d left)", smp.activeVoices());
+
+    // Host tail reporting: nothing ringing reports nothing, a one-shot reports what is left.
+    CHECK (std::abs (smp.tailSeconds()) < 1e-9, "idle tail %.3f", smp.tailSeconds());
+    smp.noteOn (note, 1.0f, c, 1);
+    const double tail = smp.tailSeconds();
+    CHECK (tail > 1.0 && tail < 2.5, "tail estimate %.3f s for a 2 s gate pad", tail);
+}
+
 static void testStemsAndKeys()
 {
     // Two stems: 300 Hz "bass" and 1200 Hz "vocals". The full mix has both.
@@ -434,6 +500,8 @@ int main()
     testRendererPublishes();
     std::printf ("-- testPads\n");
     testPads();
+    std::printf ("-- testNoteIdentityAndSustain\n");
+    testNoteIdentityAndSustain();
     std::printf (failures == 0 ? "sampler_test: all passed\n" : "sampler_test: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

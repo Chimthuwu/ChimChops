@@ -32,7 +32,14 @@ stems you want.
   rendered with HQ Stretch, so high notes don't get shorter and low notes don't drag.
 - **Quantize** hits to the session grid (1/32 to 1 bar).
 - **Drag any pad out** of the plug-in to drop its slice into your DAW or Finder, at the current
-  key and tempo. **EXPORT** writes the whole track, its stems, or a bank of slices.
+  key and tempo. The exported file is rendered by the same engine you hear: its key shift, time
+  stretch, stems, reverse, level, pan, filter and attack/release are all in it.
+  **EXPORT** writes the whole track, its stems, or a bank of slices in the background (with
+  progress and **Cancel**), streaming straight to disk. Drag-to-export prepares its file first,
+  so it is ready the moment the drag starts.
+- **MIDI in.** Channel-aware note handling (the same note on two channels releases independently),
+  sustain pedal (CC64), and per-channel all-notes-off. Mono and stereo output tracks both work.
+  Expression, pitch bend and MIDI learn are not implemented yet.
 - DJ-style filter, velocity sensitivity, mono or polyphonic playback.
 
 ## Install
@@ -68,8 +75,10 @@ project doesn't separate again.
 
 ## Using it
 
-1. Drag a track onto the plug-in (or press **LOAD**). WAV, AIFF, FLAC, MP3 and M4A all work, from
-   Finder or from your DAW's browser.
+1. Drag a track onto the plug-in (or press **LOAD**). WAV, AIFF, FLAC and MP3 work on every
+   platform, from Finder or from your DAW's browser. Formats the operating system or the build can
+   decode load too (M4A/AAC on macOS, WMA on Windows, Ogg Vorbis where its decoder is built in);
+   the file chooser lists exactly what this machine can read.
 2. **Chop it live:** press **PLAY** (or space) and hit an empty pad (click it, press its computer
    key, or play its MIDI note) where you want a cue. Late taps snap back to the hit you meant
    (turn off **SNAP** for exact placement). Or let **AUTO-CHOP** do it: Find samples, every
