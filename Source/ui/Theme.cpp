@@ -327,6 +327,7 @@ void LookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
     auto r = b.getLocalBounds().toFloat().reduced (0.5f);
     const bool on = b.getToggleState();
     const bool primary = b.getProperties().contains ("primary");
+    const bool outline = b.getProperties().contains ("outline");
     const bool isDanger = b.getProperties().contains ("danger");
     const auto semantic = b.getProperties().contains ("colour")
                               ? juce::Colour ((juce::uint32) (juce::int64) b.getProperties()["colour"])
@@ -338,6 +339,12 @@ void LookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
     {
         fill = acc;
         border = acc.brighter (0.15f);
+    }
+    else if (outline)
+    {
+        // A bordered accent action: clear priority without competing with the solid play button.
+        fill = acc.withAlpha (0.14f);
+        border = acc.withAlpha (0.85f);
     }
     else if (isDanger)
     {
@@ -387,6 +394,8 @@ void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, 
     auto c = b.findColour (on ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId);
     if (primary)
         c = bgDeep;
+    else if (b.getProperties().contains ("outline"))
+        c = theme ? theme->accent() : accentBase;
     else if (isDanger && on)
         c = ui::danger;
     else if (on && b.getProperties().contains ("colour"))

@@ -12,6 +12,8 @@
 #include "ui/Theme.h"
 #include "ui/TransportBar.h"
 #include "ui/WaveformView.h"
+#include "ui/WaveformToolbar.h"
+#include "ui/WorkspacePanel.h"
 
 // The editor is now a coordinator: each region is its own component (see Source/ui), and this class
 // owns layout, keyboard, drag and drop, export and the 30 Hz timer. It deliberately does not touch
@@ -48,6 +50,7 @@ public:
     // Used by the snapshot tool to capture states that would otherwise need a mouse.
     void setStemView (bool showStems) { wave.setStemView (showStems); refreshAll(); }
     void setAppearanceOpen (bool shouldBeOpen);
+    void setWorkspaceTab (int tab) { workspace.setTab ((ui::WorkspacePanel::Tab) juce::jlimit (0, 2, tab)); refreshAll(); }
 
 private:
     void timerCallback() override;
@@ -71,31 +74,31 @@ private:
 
     ui::TransportBar transport { proc };
     ui::AnalysisBar analysis { proc };
-    ui::Waveform wave { proc };
-    ui::Overview overview { proc, wave };
     ui::StemMixer stems { proc };
-    ui::PadGrid pads { proc };
     ui::PadInspector inspector { proc };
     ui::GlobalPanel global { proc };
-    ui::AppearancePanel appearance { proc };
 
-    juce::TextButton zoomOutBtn { "-" }, zoomInBtn { "+" }, nudgeLeftBtn { "<" }, nudgeRightBtn { ">" },
-        selectAllBtn { "SELECT ALL" }, deleteBtn { "DELETE" }, clearAllBtn { "CLEAR ALL" },
-        snapBtn { "SNAP" }, globalBtn { "GLOBAL" }, mixViewBtn { "MIX" }, stemsViewBtn { "STEMS" };
+    ui::Waveform wave { proc };
+    ui::Overview overview { proc, wave };
+    ui::PadGrid pads { proc };
+    ui::WaveformToolbar waveTools { proc };
+    // Declared after the three sections it hosts, so they outlive it.
+    ui::WorkspacePanel workspace { proc, inspector, global, stems };
+    ui::AppearancePanel appearance { proc };
 
     std::array<bool, 16> keyHeld {};
     std::unique_ptr<juce::FileChooser> chooser;
 
     bool fileHover = false;
     bool compact = false;
-    bool showGlobal = true;
+    bool layoutHasSample = false;
     bool appearanceOpen = false;
     int lastThemeVersion = -1;
     FlayrChopProcessor::Busy lastBusy = FlayrChopProcessor::Busy::None;
     const void* lastSample = nullptr;
     int lastStemCount = 0;
 
-    juce::Rectangle<int> toolbarArea, waveArea, overviewArea, stemsArea, padsArea, inspectorArea, globalArea;
+    juce::Rectangle<int> toolbarArea, waveArea, overviewArea, padsArea, workspaceArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FlayrChopEditor)
 };

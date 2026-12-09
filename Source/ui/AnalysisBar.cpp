@@ -9,13 +9,13 @@ AnalysisBar::AnalysisBar (FlayrChopProcessor& p) : proc (p)
     for (auto* l : { &keyFrom, &keyArrow, &bpmFrom, &bpmArrow, &bpmTo, &renderLabel })
         addAndMakeVisible (*l);
 
-    keyFrom.setFont (monoFont (textValue, true));
+    keyFrom.setFont (monoFont (19.0f, true));
     keyFrom.setColour (juce::Label::textColourId, text);
     keyFrom.setJustificationType (juce::Justification::centredLeft);
     keyFrom.setTooltip ("Detected key. Click to correct it.");
     keyFrom.addMouseListener (this, false);
 
-    bpmFrom.setFont (monoFont (textValue, true));
+    bpmFrom.setFont (monoFont (19.0f, true));
     bpmFrom.setColour (juce::Label::textColourId, text);
     bpmFrom.setJustificationType (juce::Justification::centredLeft);
     bpmFrom.setEditable (false, false);
@@ -36,7 +36,7 @@ AnalysisBar::AnalysisBar (FlayrChopProcessor& p) : proc (p)
         l->setColour (juce::Label::textColourId, dim);
         l->setJustificationType (juce::Justification::centred);
     }
-    bpmTo.setFont (monoFont (textValue, true));
+    bpmTo.setFont (monoFont (19.0f, true));
     bpmTo.setColour (juce::Label::textColourId, proc.theme.accent());
     bpmTo.setJustificationType (juce::Justification::centredLeft);
     renderLabel.setFont (font (9.5f, true));
@@ -45,6 +45,7 @@ AnalysisBar::AnalysisBar (FlayrChopProcessor& p) : proc (p)
     renderLabel.setInterceptsMouseClicks (false, false);
 
     addAndMakeVisible (keyTo);
+    keyTo.setTextWhenNothingSelected ("-");
     keyTo.setColour (juce::ComboBox::textColourId, proc.theme.accent());
     keyTo.setTooltip ("Target key. Flayr Chop shifts by the shortest route.");
     keyTo.onChange = [this] { if (keyTo.getSelectedId() > 0) setTargetKey (keyTo.getSelectedId() - 1); };
@@ -93,61 +94,88 @@ AnalysisBar::AnalysisBar (FlayrChopProcessor& p) : proc (p)
 
 void AnalysisBar::resized()
 {
-    auto r = getLocalBounds().reduced (12, 6);
-    r.removeFromTop (14); // captions are painted above the controls
-    const int keyW = juce::jmin (430, (int) (r.getWidth() * 0.45f));
-    auto keyArea = r.removeFromLeft (keyW);
-    r.removeFromLeft (18);
-    auto tempoArea = r;
+    auto r = getLocalBounds().reduced (14, 7);
+    r.removeFromTop (19); // captions and the DETECTED / TARGET markers are painted above the controls
+    auto row = r.removeFromTop (juce::jmin (rowH, r.getHeight()));
+
+    const int keyW = juce::jlimit (232, 300, (int) (row.getWidth() * 0.33f));
+    auto keyArea = row.removeFromLeft (keyW);
+    row.removeFromLeft (gapLarge);
+    auto tempoArea = row;
 
     keyFrom.setBounds (keyArea.removeFromLeft (58));
-    keyArrow.setBounds (keyArea.removeFromLeft (18));
-    keyTo.setBounds (keyArea.removeFromLeft (112).reduced (0, 3));
-    keyArea.removeFromLeft (6);
-    keyDown.setBounds (keyArea.removeFromLeft (26).reduced (1, 4));
-    keyUp.setBounds (keyArea.removeFromLeft (26).reduced (1, 4));
-    keyArea.removeFromLeft (6);
-    formantBtn.setBounds (keyArea.removeFromLeft (juce::jmin (84, keyArea.getWidth())).reduced (0, 4));
+    keyArrow.setBounds (keyArea.removeFromLeft (16));
+    keyTo.setBounds (keyArea.removeFromLeft (juce::jmin (116, juce::jmax (88, keyArea.getWidth() - 56))).reduced (0, 3));
+    keyArea.removeFromLeft (5);
+    keyDown.setBounds (keyArea.removeFromLeft (26).reduced (1, 5));
+    keyUp.setBounds (keyArea.removeFromLeft (26).reduced (1, 5));
 
-    tempoMode.setBounds (tempoArea.removeFromLeft (96).reduced (0, 3));
-    tempoArea.removeFromLeft (5);
-    bpmFrom.setBounds (tempoArea.removeFromLeft (58));
-    halfBtn.setBounds (tempoArea.removeFromLeft (30).reduced (1, 5));
-    doubleBtn.setBounds (tempoArea.removeFromLeft (30).reduced (1, 5));
-    tapBtn.setBounds (tempoArea.removeFromLeft (44).reduced (1, 5));
-    bpmArrow.setBounds (tempoArea.removeFromLeft (18));
-    auto target = tempoArea.removeFromLeft (76);
-    bpmTo.setBounds (target);
-    manualTempo.setBounds (target.reduced (0, 4));
+    tempoMode.setBounds (tempoArea.removeFromLeft (92).reduced (0, 3));
     tempoArea.removeFromLeft (6);
-    pitchTimeBtn.setBounds (tempoArea.removeFromRight (96).reduced (0, 3));
+    bpmFrom.setBounds (tempoArea.removeFromLeft (60));
+    halfBtn.setBounds (tempoArea.removeFromLeft (30).reduced (1, 6));
+    doubleBtn.setBounds (tempoArea.removeFromLeft (30).reduced (1, 6));
+    tapBtn.setBounds (tempoArea.removeFromLeft (44).reduced (1, 6));
+    bpmArrow.setBounds (tempoArea.removeFromLeft (16));
+    auto target = tempoArea.removeFromLeft (78);
+    bpmTo.setBounds (target);
+    manualTempo.setBounds (target.reduced (0, 3));
 
-    // Top-right status, independent of the tempo-control geometry. A fixed readable width keeps it
-    // from stretching across the bar or disappearing when the remaining tempo gap is narrow.
-    constexpr int renderLabelWidth = 100;
-    renderLabel.setBounds (getWidth() - renderLabelWidth - 12, 0, renderLabelWidth, 16);
+    // Processing modes read as their own group, anchored to the right rather than squeezed between
+    // the tempo corrections.
+    tempoArea.removeFromLeft (8);
+    formantBtn.setBounds (tempoArea.removeFromRight (juce::jmin (86, juce::jmax (0, tempoArea.getWidth()))).reduced (0, 4));
+    tempoArea.removeFromRight (6);
+    pitchTimeBtn.setBounds (tempoArea.removeFromRight (juce::jmin (100, juce::jmax (0, tempoArea.getWidth()))).reduced (0, 4));
+
+    // Status sits in the caption row, so it can never overlap a control.
+    constexpr int renderLabelWidth = 120;
+    renderLabel.setBounds (getWidth() - renderLabelWidth - 14, 5, renderLabelWidth, 14);
 }
 
 void AnalysisBar::paint (juce::Graphics& g)
 {
-    drawPanel (g, getLocalBounds(), 8.0f);
-    auto r = getLocalBounds().reduced (12, 6);
-    const int keyW = juce::jmin (430, (int) (r.getWidth() * 0.45f));
-    const int keyX = r.getX();
-    const int tempoX = r.getX() + keyW + 18;
+    drawPanel (g, getLocalBounds(), cardRadius);
 
-    g.setFont (font (textCaption, true));
-    g.setColour (dim);
-    g.drawText ("KEY", keyX, r.getY(), 60, 14, juce::Justification::left, false);
-    g.drawText ("TEMPO", tempoX, r.getY(), 160, 14, juce::Justification::left, false);
+    const auto captionY = 8;
+    const auto microY = 18;
+    const auto sourceX = keyFrom.getX();
+    const auto targetX = keyTo.getX();
+    const auto bpmSourceX = bpmFrom.getX();
+    const auto bpmTargetX = bpmTo.getX();
 
+    // Group titles on the left edge of each block.
+    g.setFont (font (textMicro, true));
+    const auto groupCaption = [&] (int x, const juce::String& s) {
+        g.setColour (dim);
+        g.drawText (s, x, captionY, 120, 12, juce::Justification::left, false);
+    };
+    groupCaption (sourceX, "KEY");
+    groupCaption (tempoMode.getX(), "TEMPO");
+
+    // Source -> destination: detected values are neutral metadata, targets carry the accent.
+    g.setFont (font (textMicro, false));
+    g.setColour (dim.withAlpha (0.85f));
+    g.drawText ("DETECTED", sourceX, microY, 70, 9, juce::Justification::left, false);
+    g.drawText ("DETECTED", bpmSourceX, microY, 70, 9, juce::Justification::left, false);
+    g.setColour (proc.theme.accent().withAlpha (0.75f));
+    g.drawText ("TARGET", targetX, microY, 70, 9, juce::Justification::left, false);
+    g.drawText ("TARGET", bpmTargetX, microY, 70, 9, juce::Justification::left, false);
+
+    // Processing group caption, aligned with the two mode buttons it describes.
+    if (pitchTimeBtn.getWidth() > 0)
+    {
+        g.setFont (font (textMicro, true));
+        g.setColour (dim);
+        g.drawText ("PROCESSING", pitchTimeBtn.getX(), captionY,
+                    formantBtn.getRight() - pitchTimeBtn.getX(), 12, juce::Justification::left, false);
+        g.setColour (lineSoft);
+        g.drawVerticalLine (pitchTimeBtn.getX() - 8, 6.0f, (float) getHeight() - 6.0f);
+    }
+
+    // A hairline between key and tempo keeps the two source -> target pairs distinct.
     g.setColour (lineSoft);
-    g.drawVerticalLine (keyX + keyW + 8, (float) r.getY(), (float) r.getBottom());
-
-    // Source values are neutral; target values use the proc.theme.accent(), so they read as the destination.
-    g.setColour (dim.withAlpha (0.8f));
-    g.setFont (font (8.5f, false));
-    g.drawText ("DETECTED", keyX + 58 - 2, r.getY(), 70, 12, juce::Justification::left, false);
+    g.drawVerticalLine (bpmFrom.getX() - gapLarge / 2, 6.0f, (float) getHeight() - 6.0f);
 }
 
 void AnalysisBar::refresh()
@@ -165,7 +193,9 @@ void AnalysisBar::refresh()
                            + (shift > 0 ? "+" : "") + juce::String (shift),
                        k + 1);
     }
-    keyTo.setSelectedId (proc.getTargetKey() + 1, juce::dontSendNotification);
+    keyTo.setSelectedId (s ? proc.getTargetKey() + 1 : 0, juce::dontSendNotification);
+    if (s == nullptr)
+        keyTo.setText ("-", juce::dontSendNotification);
     keyTo.setEnabled (s != nullptr);
 
     const bool bpmUnsure = s && ! proc.isBpmFromUser() && proc.getBpmConfidence() < 0.4f;
@@ -198,16 +228,21 @@ void AnalysisBar::updateDynamic()
     }
 
     juce::String status;
-    if (proc.isRendering() || proc.isDraft())
+    if (! proc.hasSample())
+        status = "";
+    else if (proc.isRendering() || proc.isDraft())
         status = "rendering...";
     else if (mode == 1 && proc.getHostBpm() <= 0.0)
         status = "no host tempo";
     if (renderLabel.getText() != status)
         renderLabel.setText (status, juce::dontSendNotification);
 
-    const int target = proc.getTargetKey() + 1;
-    if (keyTo.getSelectedId() != target)
-        keyTo.setSelectedId (target, juce::dontSendNotification);
+    if (proc.hasSample())
+    {
+        const int target = proc.getTargetKey() + 1;
+        if (keyTo.getSelectedId() != target)
+            keyTo.setSelectedId (target, juce::dontSendNotification);
+    }
 }
 
 void AnalysisBar::mouseDown (const juce::MouseEvent& e)

@@ -320,13 +320,11 @@ void StemMixer::paintChannel (juce::Graphics& g, int index)
 
 void StemMixer::paint (juce::Graphics& g)
 {
-    const auto& theme = proc.theme;
-    drawPanel (g, getLocalBounds(), 9.0f, false, &theme);
-
+    // The workspace provides the surface; the mixer draws its channel rack on it.
     g.setColour (dim);
     g.setFont (font (textCaption, true));
     const int n = juce::jmin (proc.numStems(), (int) kMaxStems);
-    const auto title = n > 0 ? "STEMS \xc2\xb7 " + juce::String (n) : juce::String ("STEMS");
+    const auto title = n > 0 ? "STEM MIX  " + juce::String (n) : juce::String ("STEM MIX");
     g.drawText (title, headerArea.getX(), headerArea.getY(), 90, kHeaderHeight,
                 juce::Justification::centredLeft, false);
 
@@ -353,7 +351,7 @@ void StemMixer::paint (juce::Graphics& g)
         const auto cell = strips[(size_t) i].cell;
         if (i > 0)
         {
-            g.setColour (theme.borderSoft());
+            g.setColour (proc.theme.borderSoft());
             g.drawVerticalLine (cell.getX() - 5, (float) cell.getY() + 3.0f, (float) cell.getBottom() - 3.0f);
         }
     }

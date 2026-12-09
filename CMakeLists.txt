@@ -122,7 +122,9 @@ set(FLAYR_CHOP_SOURCES
     Source/ui/PadGrid.cpp
     Source/ui/PadInspector.cpp
     Source/ui/StemMixer.cpp
-    Source/ui/GlobalPanel.cpp)
+    Source/ui/GlobalPanel.cpp
+    Source/ui/WorkspacePanel.cpp
+    Source/ui/WaveformToolbar.cpp)
 
 target_sources(FlayrChop PRIVATE ${FLAYR_CHOP_SOURCES})
 target_include_directories(FlayrChop PRIVATE Source)

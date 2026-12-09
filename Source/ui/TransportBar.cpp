@@ -4,12 +4,19 @@ using namespace chop;
 
 namespace ui
 {
+namespace
+{
+constexpr int leftColumn = 258; // wordmark and source metadata
+constexpr int edgePad = 14;
+}
+
 TransportBar::TransportBar (FlayrChopProcessor& p) : proc (p)
 {
     addAndMakeVisible (loadBtn);
     loadBtn.onClick = [this] { if (onLoad) onLoad(); };
     loadBtn.setTooltip ("Load a track (or drop one anywhere)");
     addAndMakeVisible (exportBtn);
+    exportBtn.getProperties().set ("outline", true);
     exportBtn.onClick = [this] { if (onExport) onExport(); };
     exportBtn.setTooltip ("Export the track, its stems or a bank of slices");
     addAndMakeVisible (kitBtn);
@@ -19,20 +26,29 @@ TransportBar::TransportBar (FlayrChopProcessor& p) : proc (p)
     addAndMakeVisible (playBtn);
     playBtn.getProperties().set ("primary", true);
     playBtn.setClickingTogglesState (false);
+    playBtn.setTooltip ("Play or stop the chopped result (space)");
     playBtn.onClick = [this] { if (onPlayToggle) onPlayToggle(); };
 
     addAndMakeVisible (fileLabel);
-    fileLabel.setFont (font (textBody + 0.5f, true));
+    fileLabel.setFont (font (textBody + 2.0f, true));
     fileLabel.setColour (juce::Label::textColourId, text);
     fileLabel.setJustificationType (juce::Justification::centredLeft);
+    fileLabel.setMinimumHorizontalScale (0.75f);
+
+    addAndMakeVisible (metaLabel);
+    metaLabel.setFont (font (textMeta));
+    metaLabel.setColour (juce::Label::textColourId, dim);
+    metaLabel.setJustificationType (juce::Justification::centredLeft);
+    metaLabel.setMinimumHorizontalScale (0.8f);
+
     addAndMakeVisible (statusLabel);
     statusLabel.setFont (font (textSmall));
     statusLabel.setColour (juce::Label::textColourId, dim);
-    statusLabel.setJustificationType (juce::Justification::centredRight);
+    statusLabel.setJustificationType (juce::Justification::centredLeft);
 
     addAndMakeVisible (timeLabel);
-    timeLabel.setFont (monoFont (12.0f, true));
-    timeLabel.setColour (juce::Label::textColourId, textMid);
+    timeLabel.setFont (monoFont (15.0f, true));
+    timeLabel.setColour (juce::Label::textColourId, text);
     timeLabel.setJustificationType (juce::Justification::centredLeft);
 
     addChildComponent (progressBar);
@@ -48,10 +64,29 @@ TransportBar::TransportBar (FlayrChopProcessor& p) : proc (p)
 
 void TransportBar::refresh()
 {
-    const juce::String name = proc.hasSample() || proc.isFileMissing() ? proc.getFileName() : "CHIM CHOPS";
+    const bool loaded = proc.hasSample();
+    const juce::String name = (loaded || proc.isFileMissing()) ? proc.getFileName() : juce::String ("No track loaded");
     if (fileLabel.getText() != name)
         fileLabel.setText (name, juce::dontSendNotification);
-    fileLabel.setTooltip (proc.hasSample() ? proc.getSample()->file.getFullPathName() : juce::String());
+    fileLabel.setColour (juce::Label::textColourId, loaded ? text : textMid);
+    fileLabel.setTooltip (loaded ? proc.getSample()->file.getFullPathName() : juce::String ("Load a track, or drop one anywhere"));
+
+    juce::String meta = "Drop a track, or press LOAD";
+    if (const auto* s = proc.getSample())
+    {
+        juce::StringArray bits;
+        bits.add (timeString (s->lengthSec()).upToLastOccurrenceOf (".", false, false));
+        bits.add (juce::String (s->fileRate / 1000.0, 1) + " kHz");
+        if (proc.numStems() > 0)
+            bits.add (juce::String (proc.numStems()) + (proc.numStems() == 1 ? " stem" : " stems"));
+        meta = bits.joinIntoString ("   ");
+    }
+    else if (proc.isFileMissing())
+    {
+        meta = "The project's file is missing: reload it";
+    }
+    if (metaLabel.getText() != meta)
+        metaLabel.setText (meta, juce::dontSendNotification);
 
     const auto busy = proc.getBusy();
     const bool cancellable = busy == FlayrChopProcessor::Busy::Separating || busy == FlayrChopProcessor::Busy::Exporting;
@@ -98,47 +133,51 @@ void TransportBar::setCompact (bool shouldBeCompact)
 
 void TransportBar::resized()
 {
-    auto left = getLocalBounds().reduced (0, 2);
-    left.removeFromLeft (132); // wordmark
-    playBtn.setBounds (left.removeFromLeft (66).reduced (0, 4));
-    left.removeFromLeft (8);
-    timeLabel.setBounds (left.removeFromLeft (112));
+    auto full = getLocalBounds();
+    auto right = full.reduced (edgePad, 0);
 
-    auto right = getLocalBounds().reduced (0, 2);
-    gear.setBounds (right.removeFromRight (26).withSizeKeepingCentre (26, 26));
-    right.removeFromRight (4);
-    exportBtn.setBounds (right.removeFromRight (76).reduced (0, 4));
+    // Right cluster: appearance, then the primary export action, then the project actions.
+    gear.setBounds (right.removeFromRight (28).withSizeKeepingCentre (28, 28));
+    right.removeFromRight (10);
+    exportBtn.setBounds (right.removeFromRight (94).withSizeKeepingCentre (94, 36));
+    right.removeFromRight (8);
+    kitBtn.setBounds (right.removeFromRight (48).withSizeKeepingCentre (48, 28));
     right.removeFromRight (6);
-    kitBtn.setBounds (right.removeFromRight (48).reduced (0, 4));
-    right.removeFromRight (6);
-    loadBtn.setBounds (right.removeFromRight (64).reduced (0, 4));
+    loadBtn.setBounds (right.removeFromRight (64).withSizeKeepingCentre (64, 28));
+    const int rightStart = right.getRight(); // the left edge of the action cluster
 
+    // Left column: the wordmark is painted; the labels stack underneath it.
+    fileLabel.setBounds (edgePad + 2, 28, leftColumn - edgePad - 8, 20);
+    metaLabel.setBounds (edgePad + 2, 47, leftColumn - edgePad - 8, 13);
+
+    // Centre: play, position, then the background job state.
+    auto middle = juce::Rectangle<int> (leftColumn, 0, juce::jmax (0, rightStart - leftColumn - 8), full.getHeight());
+    auto content = middle.reduced (2, 10);
+    playBtn.setBounds (content.removeFromLeft (106).withSizeKeepingCentre (106, 42));
+    content.removeFromLeft (14);
+
+    auto timeRow = content.removeFromTop (22);
+    timeLabel.setBounds (timeRow);
+
+    auto statusRow = content.removeFromTop (15);
     if (cancelBtn.isVisible())
     {
-        right.removeFromRight (8);
-        cancelBtn.setBounds (right.removeFromRight (62).reduced (0, 5));
-        right.removeFromRight (6);
-        progressBar.setBounds (right.removeFromRight (110).withSizeKeepingCentre (110, 4));
+        cancelBtn.setBounds (statusRow.removeFromRight (60).withSizeKeepingCentre (60, 22));
+        statusRow.removeFromRight (8);
     }
-    else if (progressBar.isVisible())
-    {
-        right.removeFromRight (6);
-        progressBar.setBounds (right.removeFromRight (130).withSizeKeepingCentre (130, 4));
-    }
-
     if (! compact)
-    {
-        right.removeFromRight (10);
-        statusLabel.setBounds (right.removeFromRight (juce::jmin (220, right.getWidth())));
-    }
-    // right is the area left of the LOAD/EXPORT cluster, so its getX() is still the component's
-    // left edge. Use its right edge for the available space; at very narrow widths hide the name
-    // instead of letting it collide with the transport controls.
-    const int fileRight = juce::jmax (left.getX(), right.getRight() - 10);
-    const bool showFile = fileRight - left.getX() >= 100;
-    fileLabel.setVisible (showFile);
-    if (showFile)
-        fileLabel.setBounds (left.withRight (fileRight));
+        statusLabel.setBounds (statusRow);
+    else
+        statusLabel.setBounds ({});
+    statusLabel.setVisible (! compact);
+
+    if (progressBar.isVisible())
+        progressBar.setBounds (statusRow.getX(), full.getHeight() - 10, statusRow.getWidth(), 3);
+
+    // The source labels must not run under the transport cluster.
+    const int labelRight = juce::jmin (leftColumn - 8, rightStart - 10);
+    fileLabel.setBounds (edgePad + 2, 28, juce::jmax (80, labelRight - edgePad - 4), 20);
+    metaLabel.setBounds (edgePad + 2, 47, juce::jmax (80, labelRight - edgePad - 4), 13);
 }
 
 void GearButton::paintButton (juce::Graphics& g, bool over, bool down)
@@ -169,23 +208,34 @@ void GearButton::paintButton (juce::Graphics& g, bool over, bool down)
 void TransportBar::paint (juce::Graphics& g)
 {
     const auto& theme = proc.theme;
+    const auto bounds = getLocalBounds().toFloat();
     g.setColour (theme.panel());
-    g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.0f);
+    g.fillRoundedRectangle (bounds, 10.0f);
     g.setColour (theme.borderSoft());
-    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 8.0f, 1.0f);
+    g.drawRoundedRectangle (bounds.reduced (0.5f), 10.0f, 1.0f);
+
+    // A lit top edge marks the instrument's header without filling it with colour.
+    g.setColour (proc.theme.accent().withAlpha (0.35f));
+    g.fillRoundedRectangle (bounds.reduced (16.0f, 0.0f).withHeight (1.5f), 0.75f);
 
     // Wordmark with a small instrument mark.
-    auto r = getLocalBounds().reduced (14, 0);
-    const float cy = (float) getHeight() * 0.5f;
+    const float cy = 19.0f;
     g.setColour (proc.theme.accent());
-    g.fillRoundedRectangle (juce::Rectangle<float> (14.0f, cy - 5.0f, 3.0f, 10.0f), 1.5f);
-    g.fillRoundedRectangle (juce::Rectangle<float> (19.0f, cy - 2.0f, 3.0f, 7.0f), 1.5f);
-    g.fillRoundedRectangle (juce::Rectangle<float> (24.0f, cy - 8.0f, 3.0f, 13.0f), 1.5f);
+    g.fillRoundedRectangle (juce::Rectangle<float> (edgePad, cy - 5.0f, 3.0f, 10.0f), 1.5f);
+    g.fillRoundedRectangle (juce::Rectangle<float> (edgePad + 5.0f, cy - 2.0f, 3.0f, 7.0f), 1.5f);
+    g.fillRoundedRectangle (juce::Rectangle<float> (edgePad + 10.0f, cy - 8.0f, 3.0f, 13.0f), 1.5f);
 
-    g.setFont (font (12.5f, true));
+    g.setFont (font (11.5f, true));
     g.setColour (text);
-    g.drawText ("CHIM", 34, 0, 46, getHeight(), juce::Justification::centredLeft, false);
+    g.drawText ("CHIM", edgePad + 20, 10, 42, 18, juce::Justification::centredLeft, false);
     g.setColour (textMid);
-    g.drawText ("CHOPS", 72, 0, 52, getHeight(), juce::Justification::centredLeft, false);
+    g.drawText ("CHOPS", edgePad + 57, 10, 52, 18, juce::Justification::centredLeft, false);
+
+    // Group separators: identity | transport | actions.
+    auto right = getLocalBounds().reduced (edgePad, 0);
+    right.removeFromRight (28 + 10 + 94 + 8 + 48 + 6 + 64);
+    g.setColour (lineSoft);
+    g.drawVerticalLine (leftColumn - 6, 12.0f, (float) getHeight() - 12.0f);
+    g.drawVerticalLine (right.getRight() - 4, 12.0f, (float) getHeight() - 12.0f);
 }
 } // namespace ui

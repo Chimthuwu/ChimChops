@@ -4,8 +4,9 @@
 //
 //   FlayrChopSnapshot out.png track.mp3 [keyShift] [tempoBpm] [stems] [sizes]
 //
-// "sizes" also writes -compact (1000x700), -expanded (1600x1000) and -multi (a mixed-value
-// multi-selection at 1180x780), so the layout can be compared at several host window sizes.
+// "sizes" also writes the empty state, -compact (1000x700), -expanded (1600x1000), -multi (a
+// mixed-value multi-selection), the PAD/GLOBAL/STEMS workspaces, the STEMS waveform view, and the
+// appearance popover, so the layout can be compared at several host window sizes and states.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
@@ -53,6 +54,27 @@ int main (int argc, char** argv)
     proc.setPlayHead (&head);
     proc.setRateAndBufferSizeDetails (48000.0, 512);
     proc.prepareToPlay (48000.0, 512);
+
+    // The editor is created before loading, so the empty state can be captured too.
+    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+    auto* e = dynamic_cast<FlayrChopEditor*> (ed.get());
+
+    auto writeShot = [&] (const juce::String& suffix) {
+        waitFor ([&] { return false; }, 0.25);
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        juce::File f (outPath.upToLastOccurrenceOf (".", false, false) + suffix + ".png");
+        f.deleteFile();
+        juce::FileOutputStream os (f);
+        juce::PNGImageFormat().writeImageToStream (img, os);
+        std::printf ("wrote %s (%dx%d)\n", f.getFullPathName().toRawUTF8(), img.getWidth(), img.getHeight());
+    };
+
+    if (captureSizes)
+    {
+        if (e != nullptr)
+            e->refreshAll();
+        writeShot ("-empty");
+    }
 
     auto t0 = juce::Time::getMillisecondCounterHiRes();
     proc.loadFile (track);
@@ -132,21 +154,8 @@ int main (int argc, char** argv)
         proc.processBlock (buf, midi);
     proc.selectedPad = 2;
 
-    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
-    auto* e = dynamic_cast<FlayrChopEditor*> (ed.get());
     if (e != nullptr)
         e->refreshAll();
-
-    auto writeShot = [&] (const juce::String& suffix)
-    {
-        waitFor ([&] { return false; }, 0.25);
-        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
-        juce::File f (outPath.upToLastOccurrenceOf (".", false, false) + suffix + ".png");
-        f.deleteFile();
-        juce::FileOutputStream os (f);
-        juce::PNGImageFormat().writeImageToStream (img, os);
-        std::printf ("wrote %s (%dx%d)\n", f.getFullPathName().toRawUTF8(), img.getWidth(), img.getHeight());
-    };
 
     writeShot ({});
     if (captureSizes)
@@ -157,7 +166,7 @@ int main (int argc, char** argv)
         ed->setSize (1600, 1000);
         if (e != nullptr) e->refreshAll();
         writeShot ("-expanded");
-        ed->setSize (1180, 780);
+        ed->setSize (1240, 860);
         if (e != nullptr) e->refreshAll();
 
         // The contextual inspector's multi-select state, with values that differ between pads.
@@ -184,6 +193,18 @@ int main (int argc, char** argv)
             e->setStemView (false);
             if (auto* mute = proc.apvts.getParameter (FlayrChopProcessor::stemMuteId (last)))
                 mute->setValueNotifyingHost (0.0f);
+        }
+
+        // The three contextual workspaces, at the default size.
+        if (e != nullptr)
+        {
+            e->setWorkspaceTab (0);
+            writeShot ("-pad");
+            e->setWorkspaceTab (1);
+            writeShot ("-global");
+            e->setWorkspaceTab (2);
+            writeShot ("-stems-tab");
+            e->setWorkspaceTab (0);
         }
 
         // The appearance popover, at the default size.

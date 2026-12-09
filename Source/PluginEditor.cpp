@@ -49,73 +49,48 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     wave.onViewChanged = [this] { overview.invalidateBase(); };
     wave.onSelectionChanged = [this] { refreshAll(); };
 
-    addAndMakeVisible (stems);
     addAndMakeVisible (pads);
     pads.onChanged = [this] { refreshAll(); };
     pads.onDragOut = [this] (const juce::MouseEvent& e) { exportDrag (e); };
 
-    addAndMakeVisible (inspector);
     inspector.onChanged = [this] { refreshAll(); };
-
-    addAndMakeVisible (global);
-    global.onChanged = [this] { refreshAll(); resized(); };
+    global.onChanged = [this] { refreshAll(); };
     global.onRunChop = [this] { runChop(); };
+    stems.onHeightChanged = [this] { resized(); };
 
-    // Waveform editing tools.
-    for (auto* b : { &zoomOutBtn, &zoomInBtn, &nudgeLeftBtn, &nudgeRightBtn, &selectAllBtn,
-                     &deleteBtn, &clearAllBtn, &snapBtn, &globalBtn })
-        addAndMakeVisible (*b);
+    // The right-hand workspace hosts the three contextual sections; the editor only switches tabs.
+    addAndMakeVisible (workspace);
+    workspace.onTabChanged = [this] { refreshAll(); };
 
-    zoomInBtn.setTooltip ("Zoom in around the playhead");
-    zoomOutBtn.setTooltip ("Zoom out around the playhead");
-    zoomInBtn.onClick = [this] { wave.zoomAround (proc.getPlayhead(), 0.5); };
-    zoomOutBtn.onClick = [this] { wave.zoomAround (proc.getPlayhead(), 2.0); };
-    nudgeLeftBtn.setTooltip ("Nudge selected cues earlier (shift: a 16th note; arrow keys work too)");
-    nudgeRightBtn.setTooltip ("Nudge selected cues later (shift: a 16th note; arrow keys work too)");
-    nudgeLeftBtn.onClick = [this] { nudgeSelection (-1, juce::ModifierKeys::currentModifiers.isShiftDown()); };
-    nudgeRightBtn.onClick = [this] { nudgeSelection (1, juce::ModifierKeys::currentModifiers.isShiftDown()); };
-    nudgeLeftBtn.setRepeatSpeed (350, 60);
-    nudgeRightBtn.setRepeatSpeed (350, 60);
-    selectAllBtn.setTooltip ("Select every pad in this bank (shift-click pads to pick several)");
-    selectAllBtn.onClick = [this] { proc.selectAll (proc.bank); refreshAll(); };
-    deleteBtn.setTooltip ("Delete the selected cues (backspace)");
-    deleteBtn.getProperties().set ("danger", true);
-    deleteBtn.onClick = [this] { deleteSelection(); };
-    clearAllBtn.setTooltip ("Clear every pad");
-    clearAllBtn.onClick = [this] {
-        juce::PopupMenu m;
-        m.addItem (1, "Clear this bank");
-        m.addItem (2, "Clear all 4 banks");
-        m.addItem (3, "Clear all, except favourites");
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (clearAllBtn), [this] (int r) {
-            std::vector<int> which;
-            for (int i = 0; i < kNumPads; ++i)
-                if ((r == 1 && i / kPadsPerBank == proc.bank) || r == 2 || (r == 3 && ! proc.getPad (i).favorite))
-                    which.push_back (i);
-            if (r > 0)
-                proc.deletePads (which);
-            refreshAll();
-        });
+    addAndMakeVisible (waveTools);
+    waveTools.onZoomOut = [this] { wave.zoomAround (proc.getPlayhead(), 2.0); };
+    waveTools.onZoomIn = [this] { wave.zoomAround (proc.getPlayhead(), 0.5); };
+    waveTools.onFit = [this] {
+        wave.resetView();
+        overview.invalidateBase();
+        refreshAll();
     };
-    addAndMakeVisible (mixViewBtn);
-    addAndMakeVisible (stemsViewBtn);
-    mixViewBtn.onClick = [this] { wave.setStemView (false); refreshAll(); };
-    mixViewBtn.setTooltip ("The whole track, one colourful waveform");
-    stemsViewBtn.onClick = [this] { wave.setStemView (true); refreshAll(); };
-    stemsViewBtn.setTooltip ("One lane per separated stem, from its own audio");
-
-    snapBtn.setClickingTogglesState (true);
-    snapBtn.setTooltip ("Moved cues snap to the nearest transient");
-    snapBtn.onClick = [this] { proc.snapUI = snapBtn.getToggleState(); };
-    globalBtn.setClickingTogglesState (true);
-    globalBtn.setTooltip ("Show global playback, quantise and auto-chop settings");
-    globalBtn.onClick = [this] {
-        showGlobal = globalBtn.getToggleState();
-        resized();
-        repaint();
+    waveTools.onNudgeLeft = [this] { nudgeSelection (-1, juce::ModifierKeys::currentModifiers.isShiftDown()); };
+    waveTools.onNudgeRight = [this] { nudgeSelection (1, juce::ModifierKeys::currentModifiers.isShiftDown()); };
+    waveTools.onSelectAll = [this] {
+        proc.selectAll (proc.bank);
+        refreshAll();
     };
-
-    stems.onHeightChanged = [this] { resized(); repaint(); };
+    waveTools.onDelete = [this] { deleteSelection(); };
+    waveTools.onClear = [this] (int choice) {
+        std::vector<int> which;
+        for (int i = 0; i < kNumPads; ++i)
+            if ((choice == 0 && i / kPadsPerBank == proc.bank) || choice == 1
+                || (choice == 2 && ! proc.getPad (i).favorite))
+                which.push_back (i);
+        proc.deletePads (which);
+        refreshAll();
+    };
+    waveTools.onSnapChanged = [this] { proc.snapUI = waveTools.isSnapOn(); };
+    waveTools.onViewChanged = [this] (bool stemsView) {
+        wave.setStemView (stemsView);
+        refreshAll();
+    };
 
     addChildComponent (appearance);
     appearance.onChanged = [this] { applyTheme(); };
@@ -128,7 +103,7 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
     setResizable (true, true);
     setResizeLimits (1000, 700, 2000, 1400);
     setWantsKeyboardFocus (true); // pads on the computer keyboard, space to play, arrows to nudge
-    setSize (1180, 780);
+    setSize (1240, 860);
     refreshAll();
     wave.resetView();
     startTimerHz (30);
@@ -169,12 +144,16 @@ void FlayrChopEditor::refreshAll()
     const bool canShowStems = proc.numStems() > 0;
     if (! canShowStems && wave.isStemView())
         wave.setStemView (false);
-    stemsViewBtn.setEnabled (canShowStems);
-    mixViewBtn.setToggleState (! wave.isStemView(), juce::dontSendNotification);
-    stemsViewBtn.setToggleState (wave.isStemView(), juce::dontSendNotification);
+    waveTools.setViewButtons (canShowStems, wave.isStemView());
+    waveTools.setSnap (proc.snapUI);
+    overview.setVisible (proc.hasSample()); // no hollow navigation strip before a track exists
+    if (layoutHasSample != proc.hasSample())
+    {
+        layoutHasSample = proc.hasSample();
+        resized();
+    }
+    workspace.refresh();
 
-    snapBtn.setToggleState (proc.snapUI, juce::dontSendNotification);
-    globalBtn.setToggleState (showGlobal, juce::dontSendNotification);
     wave.invalidateBase();
     overview.invalidateBase();
     repaint();
@@ -263,16 +242,8 @@ void FlayrChopEditor::paint (juce::Graphics& g)
     g.setGradientFill (juce::ColourGradient (ui::bg, 0.0f, 0.0f, ui::bgDeep, 0.0f, (float) getHeight(), false));
     g.fillAll();
 
-    if (! toolbarArea.isEmpty())
-    {
-        g.setColour (ui::dim);
-        g.setFont (ui::font (ui::textCaption, true));
-        g.drawText ("EDIT", toolbarArea.getX(), toolbarArea.getY(), 34, toolbarArea.getHeight(),
-                    juce::Justification::centredLeft, false);
-        g.setColour (ui::lineSoft);
-        g.drawHorizontalLine (toolbarArea.getY() - 1, (float) toolbarArea.getX(),
-                              (float) toolbarArea.getRight());
-    }
+    // The workspace and the pad browser each paint their own surface; nothing else competes with
+    // the waveform for attention here.
 }
 
 void FlayrChopEditor::paintOverChildren (juce::Graphics& g)
@@ -294,110 +265,62 @@ void FlayrChopEditor::setCompactLayout (bool shouldBeCompact)
         return;
     compact = shouldBeCompact;
     transport.setCompact (compact);
-    inspector.setAdvancedOpen (! compact);
-    showGlobal = ! compact;
-    globalBtn.setToggleState (showGlobal, juce::dontSendNotification);
+    // Compact only tightens the header: every workspace section stays reachable.
 }
 
 void FlayrChopEditor::resized()
 {
     setCompactLayout (getWidth() < 1120 || getHeight() < 720);
 
-    auto r = getLocalBounds().reduced (12);
+    auto r = getLocalBounds().reduced (compact ? 10 : 14);
 
-    transport.setBounds (r.removeFromTop (compact ? 42 : 50));
-    r.removeFromTop (compact ? 6 : 8);
+    // Header: identity and source on the left, transport in the middle, actions on the right.
+    transport.setBounds (r.removeFromTop (compact ? 58 : 68));
+    r.removeFromTop (compact ? 8 : 10);
 
-    analysis.setBounds (r.removeFromTop (compact ? 52 : 60));
-    r.removeFromTop (compact ? 6 : 8);
+    // Musical context, in its own readable band.
+    analysis.setBounds (r.removeFromTop (compact ? 62 : 70));
+    r.removeFromTop (compact ? 8 : 10);
 
-    toolbarArea = r.removeFromTop (compact ? 24 : 26);
+    // The lower workspace takes a deliberate share of the height; the waveform gets the rest.
+    const int lowerH = juce::jlimit (compact ? 244 : 264, 420, (int) (r.getHeight() * 0.48f));
+    auto lower = r.removeFromBottom (lowerH);
+    r.removeFromBottom (compact ? 8 : 10);
+
+    // Waveform: grouped toolbar, canvas, then the slim overview under it.
+    toolbarArea = r.removeFromTop (compact ? 30 : 34);
+    waveTools.setBounds (toolbarArea);
     r.removeFromTop (compact ? 4 : 6);
 
-    auto t = toolbarArea;
-    t.removeFromLeft (38); // "EDIT" caption, painted by the editor
-    zoomOutBtn.setBounds (t.removeFromLeft (24).reduced (0, 1));
-    zoomInBtn.setBounds (t.removeFromLeft (24).reduced (0, 1));
-    t.removeFromLeft (8);
-    nudgeLeftBtn.setBounds (t.removeFromLeft (26).reduced (0, 1));
-    nudgeRightBtn.setBounds (t.removeFromLeft (26).reduced (0, 1));
-    t.removeFromLeft (10);
-    selectAllBtn.setBounds (t.removeFromLeft (82).reduced (0, 1));
-    deleteBtn.setBounds (t.removeFromLeft (62).reduced (0, 1));
-    clearAllBtn.setBounds (t.removeFromLeft (78).reduced (0, 1));
-
-    globalBtn.setBounds (t.removeFromRight (66).reduced (0, 1));
-    t.removeFromRight (4);
-    snapBtn.setBounds (t.removeFromRight (54).reduced (0, 1));
-    t.removeFromRight (8);
-    stemsViewBtn.setBounds (t.removeFromRight (54).reduced (0, 1));
-    mixViewBtn.setBounds (t.removeFromRight (40).reduced (0, 1));
-
-    const int footerH = juce::jlimit (compact ? 250 : 300, compact ? 300 : 400,
-                                      (int) (r.getHeight() * 0.395f));
-    auto footer = r.removeFromBottom (footerH);
-    r.removeFromBottom (compact ? 4 : 6);
-
-    // The stem strip stays reachable at every size: when there are no stems it is the separate
-    // action, and when there are stems it is the mix. It is shallow in a compact window.
-    // The channel rack asks for the height it needs (one row per stem, more when expanded); the
-    // waveform always keeps a usable amount of the window.
-    const int overviewH = compact ? 22 : 26;
-    const int mixerH = juce::jlimit (compact ? 34 : 42,
-                                     juce::jmax (compact ? 34 : 42, r.getHeight() - overviewH - 4 - 90),
-                                     stems.preferredHeight (compact));
-    stemsArea = r.removeFromBottom (mixerH);
-    r.removeFromBottom (compact ? 4 : 6);
-    stems.setVisible (true);
-    stems.setBounds (stemsArea);
-
-    overviewArea = r.removeFromBottom (overviewH);
-    r.removeFromBottom (4);
+    // No navigation strip is reserved before a track exists, so the empty canvas keeps its height.
+    if (proc.hasSample())
+    {
+        overviewArea = r.removeFromBottom (compact ? 20 : 24);
+        r.removeFromBottom (4);
+    }
+    else
+    {
+        overviewArea = {};
+    }
     waveArea = r;
     wave.setBounds (waveArea);
     overview.setBounds (overviewArea);
 
-    // Bottom: pads | contextual inspector | global / advanced.
-    padsArea = footer.removeFromLeft (juce::jlimit (280, footer.getHeight(), 420));
-    footer.removeFromLeft (10);
+    // Pad browser on the left, the contextual workspace on the right: one editor surface instead
+    // of three permanent columns.
+    const int padW = juce::jlimit (340, 560, (int) (lower.getWidth() * 0.47f));
+    padsArea = lower.removeFromLeft (padW);
     pads.setBounds (padsArea);
-
-    const bool globalFits = showGlobal;
-    if (globalFits)
-    {
-        globalArea = compact ? footer : footer.removeFromRight (264);
-        if (! compact)
-            footer.removeFromRight (10);
-        global.setVisible (true);
-        global.setBounds (globalArea);
-
-        if (compact)
-        {
-            // Compact: global settings replace the inspector instead of squeezing all three.
-            inspector.setVisible (false);
-            inspectorArea = {};
-        }
-        else
-        {
-            inspector.setVisible (true);
-            inspectorArea = footer;
-            inspector.setBounds (inspectorArea);
-        }
-    }
-    else
-    {
-        global.setVisible (false);
-        inspector.setVisible (true);
-        inspectorArea = footer;
-        inspector.setBounds (inspectorArea);
-    }
+    lower.removeFromLeft (compact ? 8 : 10);
+    workspaceArea = lower;
+    workspace.setBounds (workspaceArea);
 
     // The appearance popover floats under the cog, inside the window at every size.
     if (appearanceOpen)
     {
         const int w = juce::jmin (ui::AppearancePanel::preferredWidth, getWidth() - 24);
         const int h = ui::AppearancePanel::preferredHeight;
-        const int x = juce::jlimit (12, juce::jmax (12, getWidth() - w - 12),
+        const int x = juce::jlimit (10, juce::jmax (10, getWidth() - w - 10),
                                     transport.gearBounds().getRight() - w);
         appearance.setBounds (x, transport.getBottom() + 6, w, h);
         appearance.toFront (false);

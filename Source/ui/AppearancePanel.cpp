@@ -189,7 +189,8 @@ void AppearancePanel::paint (juce::Graphics& g)
     // window size changes.
     const std::pair<const char*, const juce::Slider*> rows[] = {
         { "HUE", &hue }, { "COLOUR", &saturation }, { "CONTRAST", &contrast }, { "GLOW", &glow } };
-    const char* const suffixes[] = { "\xc2\xb0", "%", "%", "%" };
+    // UTF-8 is decoded explicitly: the compiler does not guarantee the source-charset for literals.
+    const juce::String suffixes[] = { juce::String::fromUTF8 ("\xc2\xb0"), "%", "%", "%" };
 
     for (size_t i = 0; i < 4; ++i)
     {

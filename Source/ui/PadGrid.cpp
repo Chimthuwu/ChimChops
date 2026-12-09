@@ -29,19 +29,29 @@ void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int
     const int e = juce::jlimit (a + 1, n, (int) (to / len * n));
     const int steps = juce::jlimit (8, 56, area.getWidth() > 0 ? (int) area.getWidth() / 2 : 8);
 
+    // The slice is scaled to its own peak, so quiet material still reads as a waveform instead of a
+    // flat line and every pad thumbnail is legible without lying about relative level.
+    std::vector<float> peaks ((size_t) steps, 0.0f);
+    float loudest = 0.0f;
+    for (int k = 0; k < steps; ++k)
+    {
+        const int b0 = a + (e - a) * k / steps;
+        const int b1 = juce::jmax (b0 + 1, a + (e - a) * (k + 1) / steps);
+        for (int b = b0; b < b1 && b < n; ++b)
+            peaks[(size_t) k] = juce::jmax (peaks[(size_t) k], juce::jmax (std::abs (ov.mn[(size_t) b]),
+                                                                        std::abs (ov.mx[(size_t) b])));
+        loudest = juce::jmax (loudest, peaks[(size_t) k]);
+    }
+    const float scale = loudest > 1.0e-4f ? 1.0f / loudest : 0.0f;
+
     juce::Path shape;
     const float mid = area.getCentreY();
     const float amp = area.getHeight() * 0.46f;
     shape.startNewSubPath (area.getX(), mid);
     for (int k = 0; k < steps; ++k)
     {
-        const int b0 = a + (e - a) * k / steps;
-        const int b1 = juce::jmax (b0 + 1, a + (e - a) * (k + 1) / steps);
-        float peak = 0.0f;
-        for (int b = b0; b < b1 && b < n; ++b)
-            peak = juce::jmax (peak, juce::jmax (std::abs (ov.mn[(size_t) b]), std::abs (ov.mx[(size_t) b])));
         const float x = area.getX() + area.getWidth() * (float) k / (float) (steps - 1);
-        shape.lineTo (x, mid - juce::jlimit (0.0f, 1.0f, peak) * amp);
+        shape.lineTo (x, mid - juce::jlimit (0.0f, 1.0f, peaks[(size_t) k] * scale) * amp);
     }
     shape.lineTo (area.getRight(), mid);
 
@@ -53,12 +63,12 @@ void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int
     // The thumbnail keeps the pad's identity but borrows the waveform gradient, so the grid and the
     // main view read as the same instrument.
     const auto tint = proc.theme.padColour (pad);
-    juce::ColourGradient grad (tint.withAlpha (0.16f), area.getX(), area.getCentreY(),
-                               proc.theme.waveformAt (0.72f).withAlpha (0.10f), area.getRight(), area.getCentreY(),
+    juce::ColourGradient grad (tint.withAlpha (0.30f), area.getX(), area.getCentreY(),
+                               proc.theme.waveformAt (0.72f).withAlpha (0.18f), area.getRight(), area.getCentreY(),
                                false);
     g.setGradientFill (grad);
     g.fillPath (filled);
-    g.setColour (tint.withAlpha (0.62f));
+    g.setColour (tint.withAlpha (0.85f));
     g.strokePath (shape, juce::PathStrokeType (1.0f));
 }
 
@@ -123,7 +133,7 @@ void PadCell::paint (juce::Graphics& g)
     }
 
     auto inner = b.reduced (8.0f, 5.0f);
-    auto top = inner.removeFromTop (21.0f);
+    auto top = inner.removeFromTop (19.0f);
     g.setColour (p.hasCue() ? text : dim);
     g.setFont (font (13.5f, true));
     g.drawText (padLabel (i), top.removeFromLeft (32.0f), juce::Justification::topLeft, false);
@@ -148,7 +158,7 @@ void PadCell::paint (juce::Graphics& g)
         return;
     }
 
-    auto thumb = inner.removeFromTop (juce::jmax (10.0f, inner.getHeight() * 0.46f)).reduced (0.0f, 2.0f);
+    auto thumb = inner.removeFromTop (juce::jmax (12.0f, inner.getHeight() * 0.58f)).reduced (0.0f, 1.0f);
     drawThumbnail (g, thumb, i);
     inner.removeFromTop (2.0f);
 

@@ -11,7 +11,8 @@ constexpr int mixedId = 100;
 
 PadInspector::PadInspector (FlayrChopProcessor& processor) : proc (processor)
 {
-    addAndMakeVisible (sectionCaption);
+    // The workspace tab already names this section, so no second heading is drawn here.
+    sectionCaption.setVisible (false);
     sectionCaption.setText ("SELECTED PAD", juce::dontSendNotification);
     sectionCaption.setFont (font (textCaption, true));
     sectionCaption.setColour (juce::Label::textColourId, dim);
@@ -325,7 +326,7 @@ void PadInspector::setAdvancedOpen (bool shouldBeOpen)
 
 void PadInspector::layoutKnobs (juce::Rectangle<int> area)
 {
-    const bool oneRow = area.getWidth() >= 470;
+    const bool oneRow = area.getWidth() >= 430;
     const int count = 7;
     const int perRow = oneRow ? count : 4;
     const int rows = (count + perRow - 1) / perRow;
@@ -346,8 +347,7 @@ void PadInspector::resized()
 {
     auto r = getLocalBounds().reduced (12, 9);
 
-    sectionCaption.setBounds (r.removeFromTop (14));
-    auto header = r.removeFromTop (26);
+    auto header = r.removeFromTop (24);
     advancedBtn.setBounds (header.removeFromRight (108).reduced (0, 3));
     header.removeFromRight (5);
     clearBtn.setBounds (header.removeFromRight (56).reduced (0, 3));
@@ -357,17 +357,17 @@ void PadInspector::resized()
     auto infoRow = r.removeFromTop (16);
     noteBtn.setBounds (infoRow.removeFromRight (62));
     info.setBounds (infoRow);
-    r.removeFromTop (7);
+    r.removeFromTop (6);
 
     auto hairline = r.removeFromTop (1);
     juce::ignoreUnused (hairline);
-    r.removeFromTop (7);
+    r.removeFromTop (6);
 
-    const bool oneRow = r.getWidth() >= 470;
-    essentialArea = r.removeFromTop (oneRow ? 88 : 174);
+    const bool oneRow = r.getWidth() >= 430;
+    essentialArea = r.removeFromTop (oneRow ? 82 : 164);
     layoutKnobs (essentialArea);
 
-    r.removeFromTop (6);
+    r.removeFromTop (5);
     secondaryArea = r;
     const bool roomForHint = r.getHeight() > 116;
     if (roomForHint)
@@ -415,29 +415,29 @@ void PadInspector::resized()
 
 void PadInspector::paint (juce::Graphics& g)
 {
-    drawPanel (g, getLocalBounds(), 8.0f);
+    // The workspace provides the surface; the inspector only draws its own hairlines.
 
     // Hairline under the header.
-    const int y = 9 + 14 + 26 + 16 + 7;
+    const int y = 9 + 24 + 16 + 6;
     g.setColour (lineSoft);
     g.drawHorizontalLine (y, 12.0f, (float) getWidth() - 12.0f);
 
     if (advancedOpen)
     {
-        if (! proc.getStemNames().isEmpty())
+        if (! proc.getStemNames().isEmpty() && padStems[0].isVisible())
         {
             g.setFont (font (textCaption, true));
             g.setColour (dim);
-            g.drawText ("PLAYS STEMS", secondaryArea.getX(),
-                        secondaryArea.getY() - 12, 200, 12, juce::Justification::left, false);
+            g.drawText ("PLAYS STEMS", padStems[0].getX(), padStems[0].getY() - 12, 200, 12,
+                        juce::Justification::left, false);
         }
     }
     else
     {
         const auto p = proc.getPad (primaryPad());
         juce::String summary = p.mode == PadMode::Gate ? "GATE" : p.mode == PadMode::Loop ? "LOOP" : "TRIGGER";
-        if (p.reverse) summary << "  ·  REVERSE";
-        summary << "  ·  " << (p.stemMask == 0xffffffffu || proc.numStems() == 0 ? "ALL STEMS" : "SELECTED STEMS");
+        if (p.reverse) summary << "  /  REVERSE";
+        summary << "  /  " << (p.stemMask == 0xffffffffu || proc.numStems() == 0 ? "ALL STEMS" : "SELECTED STEMS");
         g.setColour (dim);
         g.setFont (font (textSmall));
         g.drawText (summary, secondaryArea.getX(), secondaryArea.getY(), secondaryArea.getWidth(), 20,

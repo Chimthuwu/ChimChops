@@ -42,17 +42,27 @@ inline const juce::Colour stemGuitarBase { 0xff8fd06a };
 inline const juce::Colour stemPianoBase  { 0xffb58cff };
 inline const juce::Colour stemOtherBase  { 0xff3ce6c5 };
 
-// Type scale.
-constexpr float textCaption = 10.0f;
-constexpr float textSmall   = 11.0f;
-constexpr float textBody    = 12.5f;
-constexpr float textValue   = 17.0f;
+// Type scale, from quiet metadata up to the transport readout.
+constexpr float textMicro   = 9.0f;  // group captions
+constexpr float textMeta    = 10.0f; // source metadata, hints
+constexpr float textCaption = 10.5f; // section captions
+constexpr float textSmall   = 11.0f; // control labels
+constexpr float textBody    = 12.5f; // labels and menu items
+constexpr float textLabel   = 11.5f; // pad and control emphasis
+constexpr float textValue   = 17.0f; // large numerals
 constexpr float textTitle   = 20.0f;
+constexpr float textDisplay = 26.0f; // primary readouts
 
-// Spacing and shape.
+// Spacing, control heights and shape: one rhythm for the whole editor.
 constexpr int gutter = 12;
 constexpr int gap = 8;
+constexpr int gapLarge = 14;
+constexpr int controlH = 28;
+constexpr int controlHSmall = 24;
+constexpr int rowH = 30;
+constexpr int sectionH = 22;
 constexpr float radius = 7.0f;
+constexpr float cardRadius = 10.0f;
 
 juce::Font font (float size, bool bold = false);
 juce::Font monoFont (float size, bool bold = false);

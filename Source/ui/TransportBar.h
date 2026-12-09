@@ -40,7 +40,7 @@ private:
     FlayrChopProcessor& proc;
     GearButton gear { proc };
     juce::TextButton loadBtn { "LOAD" }, exportBtn { "EXPORT" }, kitBtn { "KIT" }, playBtn { "PLAY" }, cancelBtn { "CANCEL" };
-    juce::Label fileLabel, statusLabel, timeLabel;
+    juce::Label fileLabel, metaLabel, statusLabel, timeLabel;
     double progressValue = -1.0;
     juce::ProgressBar progressBar { progressValue };
     bool compact = false;

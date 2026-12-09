@@ -90,6 +90,7 @@ void GlobalPanel::refresh()
     const bool slicer = mode == 5;
     chopSpacing.setVisible (slicer);
     chopCount.setVisible (! slicer && mode != 7);
+    resized(); // the auto-chop row re-shares its width with the visible combos
     followBtn.setToggleState (proc.followMidiUI, juce::dontSendNotification);
     chopBtn.setEnabled (proc.hasSample());
     chopBtn.setButtonText (proc.hasSample() ? "AUTO-CHOP" : "LOAD A TRACK");
@@ -98,9 +99,8 @@ void GlobalPanel::refresh()
 void GlobalPanel::resized()
 {
     auto r = getLocalBounds().reduced (12, 9);
-    r.removeFromTop (16);
 
-    auto knobs = r.removeFromTop (86);
+    auto knobs = r.removeFromTop (80);
     const int kw = knobs.getWidth() / 3;
     for (auto* k : { &volume, &filter, &velocity })
     {
@@ -116,18 +116,34 @@ void GlobalPanel::resized()
     keysBtn.setBounds (row.removeFromLeft (bw).reduced (1, 1));
     followBtn.setBounds (row.reduced (1, 1));
 
-    r.removeFromTop (12);
+    r.removeFromTop (8);
     auto q = r.removeFromTop (24);
     quantizeLabel.setBounds (q.removeFromLeft (74));
     quantize.setBounds (q.reduced (1, 0));
 
-    r.removeFromTop (12);
+    r.removeFromTop (8);
     chopLabel.setBounds (r.removeFromTop (12));
     r.removeFromTop (4);
+    // Only the combos that apply to the current mode are on screen, so the row shares its width
+    // between them instead of leaving a blank slot.
     auto c1 = r.removeFromTop (26);
-    chopMode.setBounds (c1.removeFromLeft (c1.getWidth() * 3 / 5).reduced (1, 1));
-    chopCount.setBounds (c1.reduced (1, 1));
-    chopSpacing.setBounds (c1.reduced (1, 1));
+    constexpr int gapW = 5;
+    juce::Component* cells[] = { &chopMode, &chopCount, &chopSpacing };
+    int visible = 0;
+    for (auto* c : cells)
+        visible += c->isVisible() ? 1 : 0;
+
+    const int weightSum = visible >= 3 ? 4 : (visible == 2 ? 2 : 1);
+    const int available = c1.getWidth() - gapW * juce::jmax (0, visible - 1);
+    auto place = [&] (juce::Component& c, int weight) {
+        if (! c.isVisible() || weightSum == 0)
+            return;
+        c.setBounds (c1.removeFromLeft (available * weight / weightSum).reduced (1, 1));
+        c1.removeFromLeft (gapW);
+    };
+    place (chopMode, visible >= 3 ? 2 : 1);
+    place (chopCount, 1);
+    place (chopSpacing, 1);
 
     r.removeFromTop (8);
     chopBtn.setBounds (r.removeFromTop (26).reduced (1, 1));
@@ -135,11 +151,7 @@ void GlobalPanel::resized()
 
 void GlobalPanel::paint (juce::Graphics& g)
 {
-    drawPanel (g, getLocalBounds(), 8.0f);
-    g.setColour (dim);
-    g.setFont (font (textCaption, true));
-    g.drawText ("GLOBAL", 12, 8, 120, 14, juce::Justification::left, false);
-    g.setColour (lineSoft);
-    g.drawHorizontalLine (38, 12.0f, (float) getWidth() - 12.0f);
+    // The workspace tab already names this section; no second heading inside it.
+    juce::ignoreUnused (g);
 }
 } // namespace ui

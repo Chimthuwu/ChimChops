@@ -168,7 +168,7 @@ void Waveform::paintBase (juce::Graphics& g)
         g.setColour (dim);
         g.setFont (font (textSmall));
         g.drawText (missing ? "Drop the file here to relink"
-                            : "WAV  ·  AIFF  ·  FLAC  ·  MP3  ·  M4A",
+                            : "WAV   AIFF   FLAC   MP3   M4A",
                     getLocalBounds().withTrimmedTop (getHeight() / 2 + 12), juce::Justification::centred);
         return;
     }
@@ -383,7 +383,7 @@ void Waveform::paintBase (juce::Graphics& g)
 
     g.setColour (dim);
     g.setFont (monoFont (9.5f));
-    g.drawText (timeString (viewStart) + "  –  " + timeString (viewStart + viewLen),
+    g.drawText (timeString (viewStart) + "  -  " + timeString (viewStart + viewLen),
                 getLocalBounds().removeFromBottom (16).reduced (8, 0), juce::Justification::bottomRight);
     g.setFont (font (9.0f, true));
     g.setColour (dim.withAlpha (0.8f));
