@@ -50,10 +50,15 @@ void PadCell::drawThumbnail (juce::Graphics& g, juce::Rectangle<float> area, int
     filled.lineTo (area.getX(), mid);
     filled.closeSubPath();
 
-    const auto tint = padColour (pad);
-    g.setColour (tint.withAlpha (0.10f));
+    // The thumbnail keeps the pad's identity but borrows the waveform gradient, so the grid and the
+    // main view read as the same instrument.
+    const auto tint = proc.theme.padColour (pad);
+    juce::ColourGradient grad (tint.withAlpha (0.16f), area.getX(), area.getCentreY(),
+                               proc.theme.waveformAt (0.72f).withAlpha (0.10f), area.getRight(), area.getCentreY(),
+                               false);
+    g.setGradientFill (grad);
     g.fillPath (filled);
-    g.setColour (tint.withAlpha (0.55f));
+    g.setColour (tint.withAlpha (0.62f));
     g.strokePath (shape, juce::PathStrokeType (1.0f));
 }
 
@@ -65,7 +70,14 @@ void PadCell::paint (juce::Graphics& g)
     const bool primary = proc.selectedPad == i;
     const bool selected = proc.isSelected (i) || primary;
     const bool hovered = isMouseOver (true);
-    const auto tint = padColour (i);
+    const auto tint = proc.theme.padColour (i);
+
+    // Selected pads get a restrained neon halo, not a glowing card.
+    if (primary && proc.theme.glow() > 0.01f)
+    {
+        g.setColour (proc.theme.accent().withAlpha (0.09f * proc.theme.glow()));
+        g.fillRoundedRectangle (b.expanded (1.5f), 7.0f);
+    }
 
     juce::Colour fill = p.hasCue() ? surfaceRaised : surface;
     if (hovered)
@@ -82,20 +94,21 @@ void PadCell::paint (juce::Graphics& g)
 
     if (dropHover == i)
     {
-        g.setColour (accent.withAlpha (0.18f));
+        g.setColour (proc.theme.accent().withAlpha (0.18f));
         g.fillRoundedRectangle (b, 6.0f);
     }
 
     // Live activity: a soft inner lift and a level bar along the bottom.
     if (level > 0.01f)
     {
-        g.setColour (accent.withAlpha (0.10f * level));
+        g.setColour (proc.theme.accent().withAlpha (0.10f * level));
         g.fillRoundedRectangle (b, 6.0f);
-        g.setColour (accent.withAlpha (0.55f * level));
+        g.setColour (proc.theme.accent().withAlpha (0.55f * level));
         g.fillRoundedRectangle (b.withTop (b.getBottom() - 2.0f).reduced (2.0f, 0.0f), 1.0f);
     }
 
-    g.setColour (selected ? accent : (p.hasCue() ? lineStrong : line));
+    g.setColour (selected ? proc.theme.accent()
+                          : (p.hasCue() ? proc.theme.border().brighter (0.30f) : proc.theme.border()));
     g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, primary ? 2.0f : (selected ? 1.5f : 1.0f));
 
     if (primary)
@@ -105,7 +118,7 @@ void PadCell::paint (juce::Graphics& g)
         const float m = 9.0f;
         corner.addTriangle (b.getX() + 1.0f, b.getY() + 1.0f, b.getX() + 1.0f + m, b.getY() + 1.0f,
                             b.getX() + 1.0f, b.getY() + 1.0f + m);
-        g.setColour (accent);
+        g.setColour (proc.theme.accent());
         g.fillPath (corner);
     }
 
@@ -158,7 +171,7 @@ void PadCell::paint (juce::Graphics& g)
     if (p.stemMask != 0xffffffffu && proc.numStems() > 0) badges << "STEM ";
     if (badges.isNotEmpty())
     {
-        g.setColour (p.mode == PadMode::Trigger && ! p.reverse ? dim : accent.withAlpha (0.75f));
+        g.setColour (p.mode == PadMode::Trigger && ! p.reverse ? dim : proc.theme.accent().withAlpha (0.75f));
         g.setFont (font (8.5f, true));
         g.drawText (badges.trim(), inner, juce::Justification::bottomRight, false);
     }

@@ -2,12 +2,16 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <array>
+#include <vector>
+
 // The editor's design system: one place for colour, type, spacing and the look of every control.
 // Components use these tokens instead of local paint constants, so the instrument keeps one
 // material language as it grows.
 namespace ui
 {
-// Surfaces: near-black graphite with a small number of distinct levels.
+// Surfaces: near-black graphite with a small number of distinct levels. These stay neutral when the
+// appearance settings change, so text and backgrounds never drift out of legibility.
 inline const juce::Colour bg           { 0xff0a0c10 };
 inline const juce::Colour bgDeep       { 0xff07090c };
 inline const juce::Colour surface      { 0xff12151b };
@@ -24,19 +28,19 @@ inline const juce::Colour text         { 0xffe8ecf2 };
 inline const juce::Colour textMid      { 0xffa6afbd };
 inline const juce::Colour dim          { 0xff707a89 };
 
-// One primary accent for selection, active transport and meaningful interaction.
-inline const juce::Colour accent       { 0xff3ce6c5 };
-inline const juce::Colour accentSoft   { 0xff1b6f61 };
+// The stock accent (the Flayr cyan/seafoam identity). Live colours come from Theme::accent().
+inline const juce::Colour accentBase   { 0xff3ce6c5 };
+inline const juce::Colour accentSoftBase { 0xff1b6f61 };
 inline const juce::Colour warn         { 0xfff0b457 }; // low confidence / favourites
 inline const juce::Colour danger       { 0xffff647c };
 
-// Stem colours keep their meaning, but are only loud inside the stem mixer.
-inline const juce::Colour stemVocals   { 0xffff6f9c };
-inline const juce::Colour stemDrums    { 0xfff0b457 };
-inline const juce::Colour stemBass     { 0xff6f8dff };
-inline const juce::Colour stemGuitar   { 0xff8fd06a };
-inline const juce::Colour stemPiano    { 0xffb58cff };
-inline const juce::Colour stemOther    { 0xff3ce6c5 };
+// Semantic stem identities, before the appearance settings are applied.
+inline const juce::Colour stemVocalsBase { 0xffff6f9c };
+inline const juce::Colour stemDrumsBase  { 0xfff0b457 };
+inline const juce::Colour stemBassBase   { 0xff6f8dff };
+inline const juce::Colour stemGuitarBase { 0xff8fd06a };
+inline const juce::Colour stemPianoBase  { 0xffb58cff };
+inline const juce::Colour stemOtherBase  { 0xff3ce6c5 };
 
 // Type scale.
 constexpr float textCaption = 10.0f;
@@ -53,18 +57,90 @@ constexpr float radius = 7.0f;
 juce::Font font (float size, bool bold = false);
 juce::Font monoFont (float size, bool bold = false);
 
-// Muted per-pad identity. Used for cue flags, slice tints and pad markers - never as the only way
-// to tell one state from another.
-juce::Colour padColour (int pad);
-juce::Colour stemColour (const juce::String& name, int index);
-
 juce::String padLabel (int pad, int padsPerBank = 16);
 juce::juce_wchar padKeyChar (int slot); // A W S E D F T G Y H U J K O L ;
 juce::String timeString (double seconds);
 juce::String noteName (int midiNote);
 
-// Shared painting helpers.
-void drawPanel (juce::Graphics&, juce::Rectangle<int>, float rounded = radius, bool sunken = false);
+// Display gain that fills the waveform area for quiet material. The shape is untouched; only the
+// vertical scale changes, and the result marks every relative level consistently across the mix,
+// the stem lanes and the channel previews.
+float waveformDisplayGain (const std::vector<float>& mn, const std::vector<float>& mx);
+
+//==============================================================================
+// The saved appearance. Ranges are the supported ones; anything restored from a project is clamped
+// to them, and non-finite values fall back to the default.
+struct ThemeSettings
+{
+    float hue = 0.0f;          // degrees: rotates the accent, stems and waveform
+    float saturation = 100.0f; // percent
+    float contrast = 100.0f;   // percent: how far surfaces, borders and accents separate
+    float glow = 35.0f;        // percent: illuminated highlights
+
+    static constexpr float hueMin = 0.0f, hueMax = 360.0f;
+    static constexpr float saturationMin = 50.0f, saturationMax = 160.0f;
+    static constexpr float contrastMin = 75.0f, contrastMax = 130.0f;
+    static constexpr float glowMin = 0.0f, glowMax = 100.0f;
+
+    bool operator== (const ThemeSettings& o) const
+    {
+        return hue == o.hue && saturation == o.saturation && contrast == o.contrast && glow == o.glow;
+    }
+    bool operator!= (const ThemeSettings& o) const { return ! (*this == o); }
+
+    static ThemeSettings sanitised (ThemeSettings s);
+};
+
+// One live palette per processor (and therefore per editor). Nothing here is global: every component
+// reads the same instance, the LookAndFeel reads it too, and setSettings() bumps version() so static
+// caches (the waveform image, the stem envelopes) can tell that they are stale.
+class Theme
+{
+public:
+    Theme() { rebuild(); }
+
+    void setSettings (const ThemeSettings&);
+    const ThemeSettings& getSettings() const noexcept { return settings; }
+
+    int version() const noexcept { return revision; }
+
+    juce::Colour accent() const { return accentColour; }
+    juce::Colour accentSoft() const { return accentSoftColour; }
+    juce::Colour padColour (int pad) const;
+    juce::Colour stemColour (const juce::String& name, int index) const;
+
+    // The waveform gradient: electric cyan -> turquoise -> blue-violet -> magenta -> pink.
+    juce::Colour waveformAt (float proportion) const;
+    std::vector<juce::Colour> waveformLut (int entries) const;
+
+    // Surfaces and hairlines after the contrast setting; the graphite hue stays put.
+    juce::Colour panel() const { return panelColour; }
+    juce::Colour panelSunken() const { return sunkenColour; }
+    juce::Colour border() const { return borderColour; }
+    juce::Colour borderSoft() const { return borderSoftColour; }
+
+    float glow() const noexcept { return juce::jlimit (0.0f, 1.0f, settings.glow / 100.0f); }
+    juce::Colour lit (juce::Colour c) const; // c carrying the glow's alpha, for halos
+
+private:
+    void rebuild();
+
+    ThemeSettings settings;
+    int revision = 0;
+
+    juce::Colour accentColour, accentSoftColour;
+    juce::Colour panelColour, sunkenColour, borderColour, borderSoftColour;
+    std::array<juce::Colour, 8> padColours {};
+    std::array<juce::Colour, 6> stemColours {};
+    std::array<juce::Colour, 5> waveColours {};
+    static constexpr std::array<float, 5> waveStops { 0.0f, 0.3f, 0.6f, 0.85f, 1.0f };
+};
+
+//==============================================================================
+// Shared painting helpers. Pass the live theme to get contrast-adjusted panels and borders; passing
+// nothing keeps the neutral graphite tokens.
+void drawPanel (juce::Graphics&, juce::Rectangle<int>, float rounded = radius, bool sunken = false,
+                const Theme* = nullptr);
 void drawCaption (juce::Graphics&, juce::Rectangle<int>, const juce::String&,
                   juce::Justification = juce::Justification::centredLeft);
 void drawReadout (juce::Graphics&, juce::Rectangle<int>, const juce::String&, float size,
@@ -75,6 +151,10 @@ class LookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     LookAndFeel();
+
+    // Colours are re-read from the theme here, so a live appearance change reaches every JUCE control.
+    void setTheme (const Theme&);
+    void refreshColours();
 
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
                            float start, float end, juce::Slider&) override;
@@ -88,5 +168,8 @@ public:
     juce::Font getComboBoxFont (juce::ComboBox&) override { return font (textSmall + 0.5f); }
     juce::Font getPopupMenuFont() override { return font (textSmall + 0.5f); }
     juce::Font getLabelFont (juce::Label&) override { return font (textBody); }
+
+private:
+    const Theme* theme = nullptr;
 };
 } // namespace ui

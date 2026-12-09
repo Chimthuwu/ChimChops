@@ -171,6 +171,36 @@ int main (int argc, char** argv)
         proc.selectedPad = 2;
         if (e != nullptr) e->refreshAll();
         writeShot ("-multi");
+
+        // The STEMS waveform view, one lane per separated stem (needs the "stems" argument). The
+        // last stem is muted so the dimmed state is captured too.
+        if (e != nullptr && proc.numStems() > 0)
+        {
+            const int last = proc.numStems() - 1;
+            if (auto* mute = proc.apvts.getParameter (FlayrChopProcessor::stemMuteId (last)))
+                mute->setValueNotifyingHost (1.0f);
+            e->setStemView (true);
+            writeShot ("-stems");
+            e->setStemView (false);
+            if (auto* mute = proc.apvts.getParameter (FlayrChopProcessor::stemMuteId (last)))
+                mute->setValueNotifyingHost (0.0f);
+        }
+
+        // The appearance popover, at the default size.
+        if (e != nullptr)
+        {
+            e->setAppearanceOpen (true);
+            writeShot ("-appearance");
+            e->setAppearanceOpen (false);
+
+            // A non-default palette, to show that the whole interface follows the theme.
+            proc.theme.setSettings ({ 100.0f, 122.0f, 108.0f, 52.0f });
+            e->refreshAll();
+            writeShot ("-ultraviolet");
+            proc.theme.setSettings ({});
+            e->refreshAll();
+        }
+
         proc.select (2, false);
         p6.gainDb += 3.0f;
         p6.pan = 0.0f;

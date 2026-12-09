@@ -4,6 +4,7 @@
 
 #include "PluginProcessor.h"
 #include "ui/AnalysisBar.h"
+#include "ui/AppearancePanel.h"
 #include "ui/GlobalPanel.h"
 #include "ui/PadGrid.h"
 #include "ui/PadInspector.h"
@@ -44,6 +45,10 @@ public:
 
     void refreshAll(); // pulls everything from the processor (also used by the snapshot tool)
 
+    // Used by the snapshot tool to capture states that would otherwise need a mouse.
+    void setStemView (bool showStems) { wave.setStemView (showStems); refreshAll(); }
+    void setAppearanceOpen (bool shouldBeOpen);
+
 private:
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override { refreshAll(); }
@@ -55,6 +60,7 @@ private:
     void deleteSelection();
     void exportDrag (const juce::MouseEvent&);
     void runChop();
+    void applyTheme();
     static juce::File slicesFolder();
     void loadDropped (const juce::File&);
     void setCompactLayout (bool);
@@ -70,10 +76,11 @@ private:
     ui::PadGrid pads { proc };
     ui::PadInspector inspector { proc };
     ui::GlobalPanel global { proc };
+    ui::AppearancePanel appearance { proc };
 
     juce::TextButton zoomOutBtn { "-" }, zoomInBtn { "+" }, nudgeLeftBtn { "<" }, nudgeRightBtn { ">" },
         selectAllBtn { "SELECT ALL" }, deleteBtn { "DELETE" }, clearAllBtn { "CLEAR ALL" },
-        snapBtn { "SNAP" }, globalBtn { "GLOBAL" };
+        snapBtn { "SNAP" }, globalBtn { "GLOBAL" }, mixViewBtn { "MIX" }, stemsViewBtn { "STEMS" };
 
     std::array<bool, 16> keyHeld {};
     std::unique_ptr<juce::FileChooser> chooser;
@@ -81,6 +88,8 @@ private:
     bool fileHover = false;
     bool compact = false;
     bool showGlobal = true;
+    bool appearanceOpen = false;
+    int lastThemeVersion = -1;
     FlayrChopProcessor::Busy lastBusy = FlayrChopProcessor::Busy::None;
     const void* lastSample = nullptr;
     int lastStemCount = 0;

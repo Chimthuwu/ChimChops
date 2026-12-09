@@ -518,6 +518,38 @@ StereoPtr resample (const Stereo& in, double fromRate, double toRate)
     return out;
 }
 
+namespace
+{
+// Min/max per bucket, averaged to mono: the display shape of one stem, computed once here.
+Envelope makeEnvelope (const Stereo& s, int buckets)
+{
+    Envelope e;
+    const int n = s.size();
+    if (n <= 0)
+        return e;
+    buckets = juce::jlimit (32, 65536, juce::jmin (buckets, n));
+    e.mn.assign ((size_t) buckets, 0.0f);
+    e.mx.assign ((size_t) buckets, 0.0f);
+
+    for (int b = 0; b < buckets; ++b)
+    {
+        const int a = (int) ((juce::int64) n * b / buckets);
+        const int z = (int) ((juce::int64) n * (b + 1) / buckets);
+        const int step = juce::jmax (1, (z - a) / 512);
+        float mn = 0.0f, mx = 0.0f;
+        for (int i = a; i < z; i += step)
+        {
+            const float v = 0.5f * (s.l[(size_t) i] + s.r[(size_t) i]);
+            mn = juce::jmin (mn, v);
+            mx = juce::jmax (mx, v);
+        }
+        e.mn[(size_t) b] = mn;
+        e.mx[(size_t) b] = mx;
+    }
+    return e;
+}
+} // namespace
+
 SourcePtr buildSource (const LoadedSample& s, const std::vector<StereoPtr>& stems, double rate, uint64_t id)
 {
     auto src = std::make_shared<Source>();
@@ -530,6 +562,14 @@ SourcePtr buildSource (const LoadedSample& s, const std::vector<StereoPtr>& stem
     parallelFor ((int) all.size(), [&] (int i) { out[(size_t) i] = resample (*all[(size_t) i], s.fileRate, rate); });
     src->full = out[0];
     src->stems.assign (out.begin() + 1, out.end());
+
+    // Display envelopes for the stem lanes, ready before the source is published. The mix keeps
+    // using LoadedSample::overview; only the stems need their own.
+    src->stemEnvelopes.resize (src->stems.size());
+    parallelFor ((int) src->stems.size(), [&] (int i) {
+        const auto& st = *src->stems[(size_t) i];
+        src->stemEnvelopes[(size_t) i] = makeEnvelope (st, juce::jlimit (256, 8192, st.size() / 512));
+    });
     return src;
 }
 

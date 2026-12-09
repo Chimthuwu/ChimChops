@@ -25,6 +25,10 @@ public:
     void zoomAround (double t, double factor);
     void clampView();
 
+    // MIX draws the whole track; STEMS draws one lane per separated stem, from their own envelopes.
+    void setStemView (bool shouldShowStems);
+    bool isStemView() const { return stemView; }
+
     // The source, cues, selection or view changed: the cached static image is stale.
     void invalidateBase();
     void updateTransport (double seconds, const std::vector<std::pair<int, double>>& voices);
@@ -48,6 +52,7 @@ private:
     bool creating = false, movedSinceDown = false;
     double dragTime = 0.0, downTime = 0.0;
     int hoverFlag = -1;
+    bool stemView = false;
 
     juce::Image base;
     bool baseValid = false;

@@ -6,6 +6,7 @@
 
 #include "Renderer.h"
 #include "SampleLoader.h"
+#include "ui/Theme.h"
 
 class FlayrChopProcessor : public juce::AudioProcessor,
                            public juce::ChangeBroadcaster,
@@ -92,6 +93,9 @@ public:
 
     bool hasSample() const { return sample != nullptr; }
     const chop::LoadedSample* getSample() const { return sample.get(); }
+    // The resampled source (mix and stems) with its immutable display envelopes. Message thread;
+    // nullptr until a track has loaded.
+    const chop::Source* getSource() const { return source.get(); }
     juce::String getFileName() const { return sample ? sampleOriginal.getFileNameWithoutExtension() : missingFile.getFileNameWithoutExtension(); }
     juce::File getLibraryCopy() const { return sampleLibrary; }
     bool isFileMissing() const { return sample == nullptr && missingFile != juce::File(); }
@@ -140,6 +144,10 @@ public:
     int chopModeUI = 0, chopCountUI = 16;
     bool snapUI = true;
     bool followMidiUI = true; // Follow MIDI: a pad played from the host's MIDI becomes the selected pad
+
+    // The live palette for this instance. Message thread only: it is written by the appearance panel
+    // and the project-state restore, read by every UI component and by the LookAndFeel.
+    ui::Theme theme;
 
     juce::AudioProcessorValueTreeState apvts;
     chop::Sampler sampler;

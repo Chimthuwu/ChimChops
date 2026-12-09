@@ -96,6 +96,13 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
             refreshAll();
         });
     };
+    addAndMakeVisible (mixViewBtn);
+    addAndMakeVisible (stemsViewBtn);
+    mixViewBtn.onClick = [this] { wave.setStemView (false); refreshAll(); };
+    mixViewBtn.setTooltip ("The whole track, one colourful waveform");
+    stemsViewBtn.onClick = [this] { wave.setStemView (true); refreshAll(); };
+    stemsViewBtn.setTooltip ("One lane per separated stem, from its own audio");
+
     snapBtn.setClickingTogglesState (true);
     snapBtn.setTooltip ("Moved cues snap to the nearest transient");
     snapBtn.onClick = [this] { proc.snapUI = snapBtn.getToggleState(); };
@@ -106,6 +113,15 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
         resized();
         repaint();
     };
+
+    stems.onHeightChanged = [this] { resized(); repaint(); };
+
+    addChildComponent (appearance);
+    appearance.onChanged = [this] { applyTheme(); };
+    appearance.onDismissed = [this] { appearanceOpen = false; };
+    transport.onAppearance = [this] { setAppearanceOpen (! appearanceOpen); };
+
+    lnf.setTheme (proc.theme);
 
     proc.addChangeListener (this);
     setResizable (true, true);
@@ -143,11 +159,47 @@ void FlayrChopEditor::refreshAll()
         wave.viewLen = 0.0;
     }
 
+    if (proc.theme.version() != lastThemeVersion)
+        applyTheme();
+    else
+        appearance.refreshFromTheme();
+
+    // STEMS is only meaningful once the track really has separated stems; otherwise fall back to MIX.
+    const bool canShowStems = proc.numStems() > 0;
+    if (! canShowStems && wave.isStemView())
+        wave.setStemView (false);
+    stemsViewBtn.setEnabled (canShowStems);
+    mixViewBtn.setToggleState (! wave.isStemView(), juce::dontSendNotification);
+    stemsViewBtn.setToggleState (wave.isStemView(), juce::dontSendNotification);
+
     snapBtn.setToggleState (proc.snapUI, juce::dontSendNotification);
     globalBtn.setToggleState (showGlobal, juce::dontSendNotification);
     wave.invalidateBase();
     overview.invalidateBase();
     repaint();
+}
+
+void FlayrChopEditor::applyTheme()
+{
+    lastThemeVersion = proc.theme.version();
+    lnf.setTheme (proc.theme);
+    sendLookAndFeelChange();
+    appearance.refreshFromTheme();
+    stems.refresh(); // fader and channel colours come from the theme
+    wave.invalidateBase();
+    overview.invalidateBase();
+    for (auto* c : getChildren())
+        c->repaint();
+    repaint();
+}
+
+void FlayrChopEditor::setAppearanceOpen (bool shouldBeOpen)
+{
+    appearanceOpen = shouldBeOpen;
+    appearance.setPanelVisible (appearanceOpen);
+    if (appearanceOpen)
+        appearance.toFront (false);
+    resized();
 }
 
 void FlayrChopEditor::timerCallback()
@@ -226,9 +278,9 @@ void FlayrChopEditor::paintOverChildren (juce::Graphics& g)
 {
     if (! fileHover)
         return;
-    g.setColour (ui::accent.withAlpha (0.10f));
+    g.setColour (proc.theme.accent().withAlpha (0.10f));
     g.fillRect (getLocalBounds());
-    g.setColour (ui::accent);
+    g.setColour (proc.theme.accent());
     g.drawRect (getLocalBounds(), 2);
     g.setFont (ui::font (21.0f, true));
     g.setColour (ui::text);
@@ -276,6 +328,9 @@ void FlayrChopEditor::resized()
     globalBtn.setBounds (t.removeFromRight (66).reduced (0, 1));
     t.removeFromRight (4);
     snapBtn.setBounds (t.removeFromRight (54).reduced (0, 1));
+    t.removeFromRight (8);
+    stemsViewBtn.setBounds (t.removeFromRight (54).reduced (0, 1));
+    mixViewBtn.setBounds (t.removeFromRight (40).reduced (0, 1));
 
     const int footerH = juce::jlimit (compact ? 250 : 300, compact ? 300 : 400,
                                       (int) (r.getHeight() * 0.395f));
@@ -284,12 +339,18 @@ void FlayrChopEditor::resized()
 
     // The stem strip stays reachable at every size: when there are no stems it is the separate
     // action, and when there are stems it is the mix. It is shallow in a compact window.
-    stemsArea = r.removeFromBottom (compact ? 34 : 40);
+    // The channel rack asks for the height it needs (one row per stem, more when expanded); the
+    // waveform always keeps a usable amount of the window.
+    const int overviewH = compact ? 22 : 26;
+    const int mixerH = juce::jlimit (compact ? 34 : 42,
+                                     juce::jmax (compact ? 34 : 42, r.getHeight() - overviewH - 4 - 90),
+                                     stems.preferredHeight (compact));
+    stemsArea = r.removeFromBottom (mixerH);
     r.removeFromBottom (compact ? 4 : 6);
     stems.setVisible (true);
     stems.setBounds (stemsArea);
 
-    overviewArea = r.removeFromBottom (compact ? 22 : 26);
+    overviewArea = r.removeFromBottom (overviewH);
     r.removeFromBottom (4);
     waveArea = r;
     wave.setBounds (waveArea);
@@ -328,6 +389,17 @@ void FlayrChopEditor::resized()
         inspector.setVisible (true);
         inspectorArea = footer;
         inspector.setBounds (inspectorArea);
+    }
+
+    // The appearance popover floats under the cog, inside the window at every size.
+    if (appearanceOpen)
+    {
+        const int w = juce::jmin (ui::AppearancePanel::preferredWidth, getWidth() - 24);
+        const int h = ui::AppearancePanel::preferredHeight;
+        const int x = juce::jlimit (12, juce::jmax (12, getWidth() - w - 12),
+                                    transport.gearBounds().getRight() - w);
+        appearance.setBounds (x, transport.getBottom() + 6, w, h);
+        appearance.toFront (false);
     }
 }
 
@@ -399,6 +471,11 @@ void FlayrChopEditor::runChop()
 
 bool FlayrChopEditor::keyPressed (const juce::KeyPress& k)
 {
+    if (k == juce::KeyPress::escapeKey && appearanceOpen)
+    {
+        setAppearanceOpen (false);
+        return true;
+    }
     if (k == juce::KeyPress::spaceKey)
     {
         togglePlay();

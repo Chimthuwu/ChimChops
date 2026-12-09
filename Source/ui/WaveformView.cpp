@@ -52,6 +52,14 @@ void Waveform::invalidateBase()
     repaint();
 }
 
+void Waveform::setStemView (bool shouldShowStems)
+{
+    if (stemView == shouldShowStems)
+        return;
+    stemView = shouldShowStems;
+    invalidateBase();
+}
+
 int Waveform::flagAt (juce::Point<float> p) const
 {
     int best = -1;
@@ -111,7 +119,7 @@ void Waveform::drawCueFlags (juce::Graphics& g, bool inBankPass)
         if (x < -30.0f || x > getWidth() + 2.0f)
             continue;
 
-        const auto tint = padColour (i);
+        const auto tint = proc.theme.padColour (i);
         const bool active = inBank && (i == sel || proc.isSelected (i));
         const float a = inBank ? (active ? 1.0f : 0.55f) : 0.16f;
 
@@ -124,7 +132,7 @@ void Waveform::drawCueFlags (juce::Graphics& g, bool inBankPass)
         const juce::Rectangle<float> flag (x, 3.0f, 24.0f, flagHeight);
         if (active)
         {
-            g.setColour (accent);
+            g.setColour (proc.theme.accent());
             g.fillRoundedRectangle (flag, 3.0f);
             g.setColour (bgDeep);
         }
@@ -169,7 +177,8 @@ void Waveform::paintBase (juce::Graphics& g)
     const float top = rulerHeight;
     const float bottom = h - footerHeight;
     const float mid = top + (bottom - top) * 0.5f;
-    const float amp = (bottom - top) * 0.5f - 2.0f;
+    const float displayGain = waveformDisplayGain (s->overview.mn, s->overview.mx);
+    const float amp = ((bottom - top) * 0.5f - 2.0f) * displayGain;
 
     const int sel = proc.selectedPad;
     const auto selection = proc.getSelection();
@@ -183,11 +192,11 @@ void Waveform::paintBase (juce::Graphics& g)
         const double endT = i == draggingEnd ? dragTime : proc.padEnd (i);
         const float x0 = xAt (i == draggingPad ? dragTime : p.cue), x1 = xAt (endT);
         const bool primary = i == sel;
-        g.setColour (padColour (i).withAlpha (primary ? 0.17f : 0.10f));
+        g.setColour (proc.theme.padColour (i).withAlpha (primary ? 0.17f : 0.10f));
         g.fillRect (juce::Rectangle<float> (x0, top, x1 - x0, bottom - top));
         if (primary)
         {
-            g.setColour (accent.withAlpha (0.7f));
+            g.setColour (proc.theme.accent().withAlpha (0.7f));
             g.drawVerticalLine ((int) x0, top, bottom);
             g.drawVerticalLine ((int) x1, top, bottom);
         }
@@ -213,7 +222,7 @@ void Waveform::paintBase (juce::Graphics& g)
         }
     }
 
-    // Waveform. Monochrome body with a faint accent lift on the loudest material keeps the surface
+    // Waveform. Monochrome body with a faint proc.theme.accent() lift on the loudest material keeps the surface
     // calm while still reading as audio.
     const auto& ov = s->overview;
     const int buckets = (int) ov.mx.size();
@@ -221,7 +230,76 @@ void Waveform::paintBase (juce::Graphics& g)
     const auto& L = s->original->l;
     const auto& R = s->original->r;
     const int total = s->original->size();
-    const auto waveColour = text.interpolatedWith (accent, 0.18f);
+    // STEMS: one lane per separated stem, drawn from its own precomputed envelope. Muted stems are
+    // dimmed, soloed stems lifted, and the time axis, grid and cues stay shared with the mix view.
+    const auto* src = proc.getSource();
+    const int lanes = src != nullptr ? juce::jmin ((int) src->stemEnvelopes.size(), proc.numStems()) : 0;
+    const bool showStems = stemView && lanes > 0;
+    if (showStems)
+    {
+        const float laneH = (bottom - top) / (float) lanes;
+        const float glowAmount = proc.theme.glow();
+        const double stemLen = juce::jmax (1e-9, src->lengthSec());
+
+        for (int i = 0; i < lanes; ++i)
+        {
+            const auto& env = src->stemEnvelopes[(size_t) i];
+            const int nb = (int) env.mx.size();
+            const auto laneTop = top + laneH * (float) i;
+            const float laneMid = laneTop + laneH * 0.5f;
+            const float laneAmp = laneH * 0.42f * displayGain;
+            const auto base = proc.theme.stemColour (proc.getStemNames()[i], i);
+            const bool muted = proc.apvts.getRawParameterValue (FlayrChopProcessor::stemMuteId (i))->load() > 0.5f;
+            const bool solo = proc.apvts.getRawParameterValue (FlayrChopProcessor::stemSoloId (i))->load() > 0.5f;
+
+            g.setColour (surfaceRaised.withAlpha (muted ? 0.10f : 0.16f + (i % 2) * 0.05f));
+            g.fillRect (juce::Rectangle<float> (0.0f, laneTop, (float) getWidth(), laneH));
+            g.setColour (proc.theme.borderSoft());
+            g.drawHorizontalLine ((int) laneTop, 0.0f, (float) getWidth());
+
+            for (int x = 0; x < getWidth() && nb > 0; ++x)
+            {
+                const double t0 = timeAt ((float) x), t1 = timeAt ((float) x + 1.0f);
+                if (t1 <= 0.0 || t0 >= stemLen)
+                    continue;
+                const int b0 = juce::jlimit (0, nb - 1, (int) (t0 / stemLen * nb));
+                const int b1 = juce::jlimit (b0 + 1, nb, (int) (t1 / stemLen * nb) + 1);
+                float mn = 0.0f, mx = 0.0f;
+                for (int k = b0; k < b1; ++k)
+                {
+                    mn = juce::jmin (mn, env.mn[(size_t) k]);
+                    mx = juce::jmax (mx, env.mx[(size_t) k]);
+                }
+                const float peak = juce::jlimit (0.0f, 1.0f, juce::jmax (std::abs (mn), std::abs (mx)));
+                auto c = base.interpolatedWith (
+                    proc.theme.waveformAt ((float) x / juce::jmax (1.0f, (float) getWidth() - 1.0f)), 0.24f);
+                if (solo)
+                    c = c.brighter (0.18f);
+                const float y0 = laneMid - mx * laneAmp, y1 = laneMid - mn * laneAmp;
+                const float hgt = juce::jmax (1.0f, y1 - y0);
+                if (glowAmount > 0.01f && ! muted)
+                {
+                    g.setColour (c.withAlpha ((0.05f + 0.15f * peak) * glowAmount));
+                    g.fillRect ((float) x - 1.0f, y0, 3.0f, hgt);
+                }
+                g.setColour (c.withAlpha (muted ? 0.24f : 0.45f + 0.45f * peak));
+                g.fillRect ((float) x, y0, 1.0f, hgt);
+            }
+
+            // A small dark pill keeps the lane name legible wherever the audio is loudest.
+            const auto nameArea = juce::Rectangle<int> (7, (int) (laneTop + laneH * 0.5f) - 6, 62, 12);
+            g.setColour (surfaceSunken.withAlpha (0.75f));
+            g.fillRoundedRectangle (nameArea.toFloat(), 2.0f);
+            g.setColour (base.withAlpha (muted ? 0.55f : 0.95f));
+            g.setFont (font (8.5f, true));
+            g.drawText (proc.getStemNames()[i].toUpperCase(), nameArea.reduced (4, 0),
+                        juce::Justification::centredLeft, false);
+        }
+    }
+    else
+    {
+    // One gradient lookup table per cached rebuild; the per-pixel loop only indexes it.
+    const auto lut = proc.theme.waveformLut (512);
     for (int x = 0; x < getWidth(); ++x)
     {
         const double t0 = timeAt ((float) x), t1 = timeAt ((float) x + 1.0f);
@@ -252,14 +330,25 @@ void Waveform::paintBase (juce::Graphics& g)
                 mx = juce::jmax (mx, v);
             }
         }
-        const float peak = juce::jmax (std::abs (mn), std::abs (mx));
-        g.setColour (waveColour.withAlpha (0.38f + 0.52f * juce::jlimit (0.0f, 1.0f, peak)));
+        const float peak = juce::jlimit (0.0f, 1.0f, juce::jmax (std::abs (mn), std::abs (mx)));
+        const auto lutIndex = juce::jlimit (0, 511, (int) ((float) x / juce::jmax (1.0f, (float) getWidth() - 1.0f) * 511.0f));
+        const auto c = lut[(size_t) lutIndex].interpolatedWith (juce::Colours::white, 0.22f * peak);
         const float y0 = mid - juce::jlimit (0.0f, 1.0f, mx) * amp, y1 = mid - juce::jlimit (-1.0f, 0.0f, mn) * amp;
-        g.fillRect ((float) x, y0, 1.0f, juce::jmax (1.0f, y1 - y0));
+        const float hgt = juce::jmax (1.0f, y1 - y0);
+        const float glowAmount = proc.theme.glow();
+        if (glowAmount > 0.01f)
+        {
+            // Restrained halo: one wider, much fainter bar behind the column. No blur passes.
+            g.setColour (c.withAlpha ((0.05f + 0.18f * peak) * glowAmount));
+            g.fillRect ((float) x - 1.0f, y0, 3.0f, hgt);
+        }
+        g.setColour (c.withAlpha (0.40f + 0.50f * peak));
+        g.fillRect ((float) x, y0, 1.0f, hgt);
     }
 
-    g.setColour (line.withAlpha (0.6f));
+    g.setColour (proc.theme.border().withAlpha (0.7f));
     g.drawHorizontalLine ((int) mid, top, bottom);
+    }
 
     // Transient candidates: quiet ticks, strong hits slightly brighter.
     const auto& onsets = s->analysis.onsetsSec;
@@ -270,7 +359,7 @@ void Waveform::paintBase (juce::Graphics& g)
         if (x < 0.0f || x > (float) getWidth())
             continue;
         const float strength = i < strengths.size() ? juce::jlimit (0.0f, 1.0f, strengths[i]) : 0.5f;
-        g.setColour (accent.withAlpha (0.12f + 0.30f * strength));
+        g.setColour (proc.theme.accent().withAlpha (0.12f + 0.30f * strength));
         const float tick = 2.0f + 5.0f * strength;
         g.fillRect (x, top, 1.0f, tick);
     }
@@ -287,7 +376,7 @@ void Waveform::paintBase (juce::Graphics& g)
         const bool explicitEnd = proc.getPad (i).end >= 0.0;
         juce::Path tab;
         tab.addTriangle (x, bottom, x, h, x - 11.0f, h);
-        g.setColour ((i == sel ? accent : padColour (i)).withAlpha (explicitEnd ? 0.95f : 0.55f));
+        g.setColour ((i == sel ? proc.theme.accent() : proc.theme.padColour (i)).withAlpha (explicitEnd ? 0.95f : 0.55f));
         g.fillPath (tab);
         g.fillRect (x - 1.0f, top, 1.0f, h - top);
     }
@@ -346,7 +435,7 @@ void Waveform::paint (juce::Graphics& g)
         const float x = xAt (dynamicTransport);
         if (x >= -8.0f && x <= (float) getWidth() + 8.0f)
         {
-            g.setColour (accent);
+            g.setColour (proc.theme.accent());
             g.fillRect (x - 1.0f, 0.0f, 2.0f, h);
             juce::Path head;
             head.addTriangle (x - 5.0f, 0.0f, x + 5.0f, 0.0f, x, 7.0f);
@@ -590,13 +679,13 @@ void Overview::paintBase (juce::Graphics& g)
         if (! p.hasCue())
             continue;
         const bool inBank = i / kPadsPerBank == proc.bank;
-        g.setColour (padColour (i).withAlpha (inBank ? 0.8f : 0.22f));
+        g.setColour (proc.theme.padColour (i).withAlpha (inBank ? 0.8f : 0.22f));
         g.fillRect ((float) (p.cue / len * getWidth()), 0.0f, 1.0f, b.getHeight());
     }
     const float x0 = (float) (wave.viewStart / len * getWidth()), w = (float) (wave.viewLen / len * getWidth());
-    g.setColour (accent.withAlpha (0.07f));
+    g.setColour (proc.theme.accent().withAlpha (0.07f));
     g.fillRect (x0, 0.0f, w, b.getHeight());
-    g.setColour (accent.withAlpha (0.55f));
+    g.setColour (proc.theme.accent().withAlpha (0.55f));
     g.drawRect (x0, 0.0f, juce::jmax (3.0f, w), b.getHeight(), 1.0f);
 }
 
@@ -628,7 +717,7 @@ void Overview::paint (juce::Graphics& g)
     }
     if (dynamicTransport >= 0.0)
     {
-        g.setColour (accent);
+        g.setColour (proc.theme.accent());
         g.fillRect ((float) (dynamicTransport / len * getWidth()) - 0.5f, 0.0f, 2.0f, h);
     }
 }

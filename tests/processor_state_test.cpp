@@ -284,6 +284,59 @@ int main()
         CHECK (waitIdle (c) && c.followMidiUI, "follow: an older project should restore it on");
     }
 
+    {
+        // Appearance: saved in the UI state, restored on reopen, defaults for older projects, and
+        // hostile values (non-finite or out of range) replaced rather than trusted.
+        FlayrChopProcessor a;
+        a.theme.setSettings ({ 268.0f, 122.0f, 108.0f, 52.0f });
+        FlayrChopProcessor b;
+        reopen (a, b);
+        CHECK (waitIdle (b), "appearance: reopen still busy");
+        const auto restored = b.theme.getSettings();
+        CHECK (near (restored.hue, 268.0) && near (restored.saturation, 122.0)
+                   && near (restored.contrast, 108.0) && near (restored.glow, 52.0),
+               "appearance: restored %.1f %.1f %.1f %.1f", restored.hue, restored.saturation,
+               restored.contrast, restored.glow);
+
+        FlayrChopProcessor legacy;
+        const auto old = projectState (missing);
+        legacy.setStateInformation (old.getData(), (int) old.getSize());
+        CHECK (waitIdle (legacy), "appearance: legacy project busy");
+        const auto defaults = legacy.theme.getSettings();
+        CHECK (near (defaults.hue, 0.0) && near (defaults.saturation, 100.0)
+                   && near (defaults.contrast, 100.0) && near (defaults.glow, 35.0),
+               "appearance: older projects must use the defaults");
+
+        FlayrChopProcessor bad;
+        if (auto xml = FlayrChopProcessor::parseState (old.getData(), (int) old.getSize()))
+        {
+            auto tree = juce::ValueTree::fromXml (*xml);
+            auto ui = tree.getChildWithName ("UI");
+            if (! ui.isValid()) // the fixture above only writes a Sample section
+            {
+                ui = juce::ValueTree ("UI");
+                tree.appendChild (ui, nullptr);
+            }
+            ui.setProperty ("hue", "nan", nullptr);
+            ui.setProperty ("saturation", 999.0, nullptr);
+            ui.setProperty ("contrast", -50.0, nullptr);
+            ui.setProperty ("glow", "inf", nullptr);
+            juce::MemoryBlock mb;
+            juce::AudioProcessor::copyXmlToBinary (*tree.createXml(), mb);
+            bad.setStateInformation (mb.getData(), (int) mb.getSize());
+            CHECK (waitIdle (bad), "appearance: hostile values busy");
+            const auto clamped = bad.theme.getSettings();
+            CHECK (near (clamped.hue, 0.0) && near (clamped.saturation, 160.0)
+                       && near (clamped.contrast, 75.0) && near (clamped.glow, 35.0),
+                   "appearance: hostile values became %.1f %.1f %.1f %.1f", clamped.hue,
+                   clamped.saturation, clamped.contrast, clamped.glow);
+        }
+        else
+        {
+            CHECK (false, "appearance: could not parse the test state");
+        }
+    }
+
     dir.deleteRecursively();
     std::printf ("processor_state_test: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

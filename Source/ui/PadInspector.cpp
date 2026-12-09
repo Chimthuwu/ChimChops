@@ -281,7 +281,7 @@ void PadInspector::refresh()
             continue;
         const bool stemMixed = valueIsMixed ([st] (const Pad& q) { return (float) ((q.stemMask >> st) & 1u); });
         b.setButtonText (names[st].toUpperCase());
-        b.getProperties().set ("colour", (juce::int64) stemColour (names[st], st).getARGB());
+        b.getProperties().set ("colour", (juce::int64) proc.theme.stemColour (names[st], st).getARGB());
         if (stemMixed) b.getProperties().set ("mixed", true); else b.getProperties().remove ("mixed");
         b.setToggleState ((p.stemMask >> st) & 1u, juce::dontSendNotification);
     }

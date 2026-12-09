@@ -115,6 +115,7 @@ set(FLAYR_CHOP_SOURCES
     Source/Renderer.cpp
     Source/SampleLoader.cpp
     Source/ui/Theme.cpp
+    Source/ui/AppearancePanel.cpp
     Source/ui/TransportBar.cpp
     Source/ui/AnalysisBar.cpp
     Source/ui/WaveformView.cpp

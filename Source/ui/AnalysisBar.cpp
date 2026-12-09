@@ -37,7 +37,7 @@ AnalysisBar::AnalysisBar (FlayrChopProcessor& p) : proc (p)
         l->setJustificationType (juce::Justification::centred);
     }
     bpmTo.setFont (monoFont (textValue, true));
-    bpmTo.setColour (juce::Label::textColourId, accent);
+    bpmTo.setColour (juce::Label::textColourId, proc.theme.accent());
     bpmTo.setJustificationType (juce::Justification::centredLeft);
     renderLabel.setFont (font (9.5f, true));
     renderLabel.setColour (juce::Label::textColourId, warn);
@@ -45,7 +45,7 @@ AnalysisBar::AnalysisBar (FlayrChopProcessor& p) : proc (p)
     renderLabel.setInterceptsMouseClicks (false, false);
 
     addAndMakeVisible (keyTo);
-    keyTo.setColour (juce::ComboBox::textColourId, accent);
+    keyTo.setColour (juce::ComboBox::textColourId, proc.theme.accent());
     keyTo.setTooltip ("Target key. Flayr Chop shifts by the shortest route.");
     keyTo.onChange = [this] { if (keyTo.getSelectedId() > 0) setTargetKey (keyTo.getSelectedId() - 1); };
 
@@ -77,7 +77,7 @@ AnalysisBar::AnalysisBar (FlayrChopProcessor& p) : proc (p)
     tempoMode.onChange = [this] { refresh(); if (onChanged) onChanged(); };
 
     addChildComponent (manualTempo);
-    manualTempo.setColour (juce::Slider::textBoxTextColourId, accent);
+    manualTempo.setColour (juce::Slider::textBoxTextColourId, proc.theme.accent());
     manualTempoAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, "tempo", manualTempo);
 
     addAndMakeVisible (pitchTimeBtn);
@@ -144,7 +144,7 @@ void AnalysisBar::paint (juce::Graphics& g)
     g.setColour (lineSoft);
     g.drawVerticalLine (keyX + keyW + 8, (float) r.getY(), (float) r.getBottom());
 
-    // Source values are neutral; target values use the accent, so they read as the destination.
+    // Source values are neutral; target values use the proc.theme.accent(), so they read as the destination.
     g.setColour (dim.withAlpha (0.8f));
     g.setFont (font (8.5f, false));
     g.drawText ("DETECTED", keyX + 58 - 2, r.getY(), 70, 12, juce::Justification::left, false);

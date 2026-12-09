@@ -6,25 +6,29 @@ namespace ui
 {
 namespace
 {
-constexpr int kTitleWidth = 46;
-constexpr int kRemoveWidth = 58;
-constexpr int kSeparateWidth = 150;
+constexpr int kHeaderHeight = 16;
+constexpr int kNameHeight = 12;
+constexpr int kFaderHeight = 24;
+constexpr int kBottomHeight = 18;
+constexpr int kMeterWidth = 52;
+constexpr int kChannelMinWidth = 160;
 constexpr int kStripButtonWidth = 22;
-constexpr int kStripNameMin = 38;
-constexpr int kStripNameMax = 58;
+
+juce::String dbText (float percent)
+{
+    if (percent <= 0.01f)
+        return "-inf dB";
+    const float db = 20.0f * std::log10 (percent / 100.0f);
+    return (std::abs (db) < 0.05f ? juce::String ("0.0") : juce::String (db, 1)) + " dB";
+}
 } // namespace
 
 StemMixer::StemMixer (FlayrChopProcessor& p) : proc (p)
 {
-    addAndMakeVisible (title);
-    title.setText ("STEMS", juce::dontSendNotification);
-    title.setFont (font (textCaption, true));
-    title.setColour (juce::Label::textColourId, dim);
-
     addAndMakeVisible (separateBtn);
     separateBtn.onClick = [this] {
         proc.separateStems();
-        refresh(); // immediately reflect Busy::Separating, then follow the processor's notifications
+        refresh();
     };
     separateBtn.setTooltip ("Split into vocals, drums, bass and more on this computer. Nothing is uploaded.");
 
@@ -33,21 +37,29 @@ StemMixer::StemMixer (FlayrChopProcessor& p) : proc (p)
     removeBtn.getProperties().set ("danger", true);
     removeBtn.onClick = [this] {
         proc.removeStems();
-        refresh(); // drop attachments and old strip contents even before the change message arrives
+        refresh();
+    };
+
+    addAndMakeVisible (expandBtn);
+    expandBtn.setTooltip ("Show larger channel previews");
+    expandBtn.onClick = [this] {
+        expanded = ! expanded;
+        expandBtn.setButtonText (expanded ? "LESS" : "MORE");
+        if (onHeightChanged)
+            onHeightChanged();
+        resized();
+        repaint();
     };
 
     for (int i = 0; i < kMaxStems; ++i)
     {
         auto& st = strips[(size_t) i];
-        addChildComponent (st.name);
-        st.name.setFont (font (textSmall, true));
-        st.name.setColour (juce::Label::textColourId, text);
-        st.name.setJustificationType (juce::Justification::centredLeft);
-
         addChildComponent (st.level);
         st.level.setRange (0.0, 100.0, 0.1);
         st.level.setValue (100.0, juce::dontSendNotification);
-        st.level.setTooltip ("Stem level");
+        st.level.setTooltip ("Stem level (0 to 100%)");
+        st.level.getProperties().set ("unity", 100.0);
+        st.level.onValueChange = [this, i] { repaint (strips[(size_t) i].cell); };
 
         addChildComponent (st.mute);
         st.mute.setClickingTogglesState (true);
@@ -88,13 +100,11 @@ void StemMixer::detachStrip (int index)
     st.level.setValue (100.0, juce::dontSendNotification);
     st.mute.setToggleState (false, juce::dontSendNotification);
     st.solo.setToggleState (false, juce::dontSendNotification);
-    st.name.setText ({}, juce::dontSendNotification);
+    st.cell = st.preview = st.readout = {};
 }
 
 void StemMixer::refresh()
 {
-    // Always use the processor's real stem list. The editor forwards the processor's change
-    // notifications here through refreshAll(), and also calls this after the two actions below.
     const auto& names = proc.getStemNames();
     const int n = juce::jmin (names.size(), (int) kMaxStems);
 
@@ -105,21 +115,24 @@ void StemMixer::refresh()
         if (on)
         {
             attachStrip (i);
-            const auto c = stemColour (names[i], i);
-            st.name.setText (names[i].toUpperCase(), juce::dontSendNotification);
-            st.name.setColour (juce::Label::textColourId, c);
+            const auto c = proc.theme.stemColour (names[i], i);
             st.level.setColour (juce::Slider::trackColourId, c);
+            st.level.getProperties().set ("colour", (juce::int64) c.getARGB());
+            st.mute.getProperties().set ("colour", (juce::int64) c.getARGB());
             st.mute.setColour (juce::TextButton::textColourOnId, c);
+            st.solo.getProperties().set ("colour", (juce::int64) warn.getARGB());
             st.solo.setColour (juce::TextButton::textColourOnId, warn);
+            st.level.setVisible (true);
+            st.mute.setVisible (true);
+            st.solo.setVisible (true);
         }
         else
         {
             detachStrip (i);
+            st.level.setVisible (false);
+            st.mute.setVisible (false);
+            st.solo.setVisible (false);
         }
-
-        for (juce::Component* c : { (juce::Component*) &st.name, (juce::Component*) &st.level,
-                                    (juce::Component*) &st.mute, (juce::Component*) &st.solo })
-            c->setVisible (on);
     }
 
     const bool hasStems = n > 0;
@@ -128,66 +141,221 @@ void StemMixer::refresh()
     removeBtn.setEnabled (hasStems && idle);
     separateBtn.setVisible (! hasStems && proc.getBusy() != FlayrChopProcessor::Busy::Separating);
     separateBtn.setEnabled (proc.hasSample() && idle);
+    expandBtn.setVisible (hasStems);
+    expandBtn.setButtonText (expanded ? "LESS" : "MORE");
 
     resized();
     repaint();
 }
 
-void StemMixer::resized()
+int StemMixer::preferredHeight (bool compact) const
 {
-    auto a = getLocalBounds().reduced (12, 5);
-    title.setBounds (a.removeFromLeft (kTitleWidth));
-
     const int n = juce::jmin (proc.numStems(), (int) kMaxStems);
     if (n == 0)
+        return compact ? 34 : 42;
+
+    const int rowH = expanded ? 108 : (compact ? 72 : 80);
+    const int width = juce::jmax (kChannelMinWidth, getWidth() > 0 ? getWidth() - 24 : 900);
+    const int cols = juce::jlimit (1, n, width / kChannelMinWidth);
+    const int rows = (n + cols - 1) / cols;
+    return 6 + kHeaderHeight + rows * rowH + 4;
+}
+
+int StemMixer::channelAt (juce::Point<float> p) const
+{
+    const int n = juce::jmin (proc.numStems(), (int) kMaxStems);
+    for (int i = 0; i < n; ++i)
+        if (strips[(size_t) i].cell.contains (p.toInt()))
+            return i;
+    return -1;
+}
+
+void StemMixer::mouseMove (const juce::MouseEvent& e)
+{
+    const int h = channelAt (e.position);
+    if (h != hovered)
     {
-        const int w = juce::jmin (kSeparateWidth, a.getWidth());
+        hovered = h;
+        repaint();
+    }
+}
+
+void StemMixer::mouseExit (const juce::MouseEvent&)
+{
+    if (hovered >= 0)
+    {
+        hovered = -1;
+        repaint();
+    }
+}
+
+void StemMixer::resized()
+{
+    auto r = getLocalBounds().reduced (12, 6);
+    headerArea = r.removeFromTop (kHeaderHeight);
+    bodyArea = r;
+
+    const int n = juce::jmin (proc.numStems(), (int) kMaxStems);
+
+    auto header = headerArea;
+    if (expandBtn.isVisible())
+        expandBtn.setBounds (header.removeFromRight (46).reduced (0, 1));
+    if (removeBtn.isVisible())
+        removeBtn.setBounds (header.removeFromRight (62).reduced (0, 1).translated (-4, 0));
+    if (n == 0)
+    {
+        const int w = juce::jmin (150, juce::jmax (0, header.getWidth() - 60));
         if (w > 0)
-            separateBtn.setBounds (a.removeFromLeft (w).reduced (0, 3));
+            separateBtn.setBounds (header.removeFromLeft (w).reduced (0, 1));
         return;
     }
 
-    const int removeW = juce::jmin (kRemoveWidth, juce::jmax (44, a.getWidth() / 10));
-    removeBtn.setBounds (a.removeFromRight (removeW).reduced (0, 4));
-    a.removeFromRight (5);
+    const int cols = juce::jlimit (1, n, juce::jmax (1, bodyArea.getWidth() / kChannelMinWidth));
+    const int rows = (n + cols - 1) / cols;
+    const int cellW = bodyArea.getWidth() / cols;
+    const int cellH = bodyArea.getHeight() / rows;
 
-    // One row at every supported width: the name gives up space first, then the level slider gets
-    // the remainder. The strip stays usable at the 1000 px minimum even with all six stems.
-    const int w = a.getWidth() / n;
     for (int i = 0; i < n; ++i)
     {
-        auto c = a.removeFromLeft (w).reduced (3, 0);
         auto& st = strips[(size_t) i];
-        const int nameW = juce::jlimit (kStripNameMin, kStripNameMax, c.getWidth() / 3);
-        st.name.setBounds (c.removeFromLeft (nameW));
-        st.solo.setBounds (c.removeFromRight (kStripButtonWidth).reduced (0, 4));
-        // Keep the full button width: the shared button padding otherwise leaves only ~6 px for
-        // "M", which JUCE renders as an ellipsis at the compact width.
-        st.mute.setBounds (c.removeFromRight (kStripButtonWidth).reduced (0, 4));
-        st.level.setBounds (c.reduced (4, 0));
+        const int col = i % cols, row = i / cols;
+        auto cell = juce::Rectangle<int> (bodyArea.getX() + col * cellW, bodyArea.getY() + row * cellH, cellW, cellH);
+        st.cell = cell.reduced (5, 2);
+
+        auto c = st.cell;
+        c.removeFromTop (kNameHeight);
+        auto bottom = c.removeFromBottom (kBottomHeight);
+        auto fader = c.removeFromBottom (kFaderHeight);
+        st.preview = c.reduced (0, 1);
+        st.readout = bottom.removeFromLeft (juce::jmin (kMeterWidth, bottom.getWidth() / 2));
+        st.solo.setBounds (bottom.removeFromRight (kStripButtonWidth).reduced (1, 0));
+        st.mute.setBounds (bottom.removeFromRight (kStripButtonWidth).reduced (1, 0));
+        st.level.setBounds (fader.reduced (1, 0));
     }
+}
+
+void StemMixer::paintChannel (juce::Graphics& g, int index)
+{
+    auto& st = strips[(size_t) index];
+    if (st.cell.isEmpty())
+        return;
+
+    const auto& theme = proc.theme;
+    const auto& names = proc.getStemNames();
+    if (index >= names.size())
+        return;
+    const auto base = theme.stemColour (names[index], index);
+    const bool muted = proc.apvts.getRawParameterValue (FlayrChopProcessor::stemMuteId (index))->load() > 0.5f;
+    const bool solo = proc.apvts.getRawParameterValue (FlayrChopProcessor::stemSoloId (index))->load() > 0.5f;
+    const bool hot = hovered == index || solo;
+    const float alpha = muted ? 0.45f : 1.0f;
+
+    if (hot)
+    {
+        g.setColour (theme.panel().brighter (0.06f).withAlpha (0.9f));
+        g.fillRoundedRectangle (st.cell.toFloat(), 5.0f);
+    }
+
+    // Channel identity marker down the left edge, lit while the channel is soloed.
+    const auto marker = juce::Rectangle<float> ((float) st.cell.getX(), (float) st.cell.getY() + 2.0f, 2.0f,
+                                                (float) st.cell.getHeight() - 4.0f);
+    if (solo && theme.glow() > 0.01f)
+    {
+        g.setColour (base.withAlpha (0.25f * theme.glow()));
+        g.fillRoundedRectangle (marker.expanded (3.0f, 0.0f), 2.0f);
+    }
+    g.setColour (base.withAlpha (muted ? 0.35f : 0.95f));
+    g.fillRoundedRectangle (marker, 1.0f);
+
+    // Name.
+    g.setColour (muted ? dim : base);
+    g.setFont (font (9.5f, true));
+    g.drawText (names[index].toUpperCase(),
+                juce::Rectangle<int> (st.cell.getX() + 8, st.cell.getY(), st.cell.getWidth() - 8, kNameHeight),
+                juce::Justification::centredLeft, false);
+
+    // Static waveform preview from the stem's own envelope: real audio, not a decoration.
+    if (! st.preview.isEmpty())
+    {
+        const auto r = st.preview.toFloat();
+        g.setColour (surfaceSunken.withAlpha (0.85f));
+        g.fillRoundedRectangle (r, 3.0f);
+
+        const auto* src = proc.getSource();
+        const auto& env = src != nullptr && index < (int) src->stemEnvelopes.size()
+                              ? src->stemEnvelopes[(size_t) index]
+                              : chop::Envelope {};
+        const int nb = (int) env.mx.size();
+        if (nb > 0 && r.getWidth() > 1.0f)
+        {
+            const auto* sample = proc.getSample();
+            const float gain = sample != nullptr ? waveformDisplayGain (sample->overview.mn, sample->overview.mx) : 1.0f;
+            const float mid = r.getCentreY(), amp = r.getHeight() * 0.44f * gain;
+            for (int x = 0; x < (int) r.getWidth(); ++x)
+            {
+                const int b0 = juce::jlimit (0, nb - 1, x * nb / (int) r.getWidth());
+                const int b1 = juce::jlimit (b0 + 1, nb, (x + 1) * nb / (int) r.getWidth());
+                float mn = 0.0f, mx = 0.0f;
+                for (int k = b0; k < b1; ++k)
+                {
+                    mn = juce::jmin (mn, env.mn[(size_t) k]);
+                    mx = juce::jmax (mx, env.mx[(size_t) k]);
+                }
+                const float t = (float) x / juce::jmax (1.0f, r.getWidth() - 1.0f);
+                auto c = base.interpolatedWith (theme.waveformAt (t), 0.25f);
+                g.setColour (c.withAlpha ((solo ? 0.95f : 0.75f) * (muted ? 0.35f : 1.0f)));
+                g.fillRect (r.getX() + (float) x, mid - mx * amp, 1.0f, juce::jmax (1.0f, (mx - mn) * amp));
+            }
+        }
+        g.setColour (theme.borderSoft());
+        g.drawRoundedRectangle (r, 3.0f, 1.0f);
+    }
+
+    // dB readout, derived from the linear percentage parameter (never a UI-only value).
+    g.setColour (muted ? dim : (st.level.isMouseOverOrDragging() ? text : textMid).withMultipliedAlpha (alpha));
+    g.setFont (monoFont (9.5f));
+    g.drawText (dbText ((float) st.level.getValue()), st.readout.withTrimmedLeft (5), juce::Justification::centredLeft,
+                false);
 }
 
 void StemMixer::paint (juce::Graphics& g)
 {
-    drawPanel (g, getLocalBounds(), 8.0f);
-    if (proc.numStems() > 0)
+    const auto& theme = proc.theme;
+    drawPanel (g, getLocalBounds(), 9.0f, false, &theme);
+
+    g.setColour (dim);
+    g.setFont (font (textCaption, true));
+    const int n = juce::jmin (proc.numStems(), (int) kMaxStems);
+    const auto title = n > 0 ? "STEMS \xc2\xb7 " + juce::String (n) : juce::String ("STEMS");
+    g.drawText (title, headerArea.getX(), headerArea.getY(), 90, kHeaderHeight,
+                juce::Justification::centredLeft, false);
+
+    if (n == 0)
+    {
+        auto hintArea = headerArea.withTrimmedLeft (separateBtn.isVisible() ? separateBtn.getWidth() + 12 : 96);
+        juce::String hint;
+        if (proc.getBusy() == FlayrChopProcessor::Busy::Separating)
+            hint = "Separating stems...";
+        else if (! proc.hasSample())
+            hint = "Load a track to separate stems.";
+        else
+            hint = "Split the track into vocals, drums, bass and more - locally.";
+
+        g.setColour (dim.withAlpha (0.75f));
+        g.setFont (font (9.5f));
+        g.drawText (hint, hintArea.withHeight (kHeaderHeight), juce::Justification::centredLeft, true);
         return;
+    }
 
-    auto hintArea = getLocalBounds().reduced (12, 0);
-    const int after = (separateBtn.isVisible() ? separateBtn.getRight() : title.getRight()) + 10;
-    hintArea.setLeft (juce::jmin (hintArea.getRight(), after));
-
-    juce::String hint;
-    if (proc.getBusy() == FlayrChopProcessor::Busy::Separating)
-        hint = "Separating stems...";
-    else if (! proc.hasSample())
-        hint = "Load a track to separate stems.";
-    else
-        hint = "Split the track into vocals, drums, bass and more - locally.";
-
-    g.setColour (dim.withAlpha (0.75f));
-    g.setFont (font (9.5f));
-    g.drawText (hint, hintArea, juce::Justification::centredLeft, true);
+    for (int i = 0; i < n; ++i)
+    {
+        paintChannel (g, i);
+        const auto cell = strips[(size_t) i].cell;
+        if (i > 0)
+        {
+            g.setColour (theme.borderSoft());
+            g.drawVerticalLine (cell.getX() - 5, (float) cell.getY() + 3.0f, (float) cell.getBottom() - 3.0f);
+        }
+    }
 }
 } // namespace ui

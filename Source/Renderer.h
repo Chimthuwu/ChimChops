@@ -14,12 +14,20 @@
 
 namespace chop
 {
+// A min/max waveform envelope. Immutable once the source is published, and built on the worker
+// thread, so no paint method ever scans audio.
+struct Envelope
+{
+    std::vector<float> mn, mx;
+};
+
 struct Source
 {
     uint64_t id = 0;
     double sampleRate = 48000.0;  // already at the host rate
     StereoPtr full;
     std::vector<StereoPtr> stems; // empty until separated
+    std::vector<Envelope> stemEnvelopes; // one per stem, computed with the stems
     double lengthSec() const { return full ? full->size() / sampleRate : 0.0; }
 };
 using SourcePtr = std::shared_ptr<const Source>;

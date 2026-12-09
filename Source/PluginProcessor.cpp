@@ -13,6 +13,29 @@ const juce::StringArray kTempoModes { "Original", "Host Sync", "Manual" };
 const juce::StringArray kQuantize { "Off", "1/32", "1/16", "1/8", "1/4", "1/2", "1 Bar" };
 const double kQuantizeBeats[] = { 0.0, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0 };
 
+// Appearance values come from project files anyone can edit. Parse strictly, refuse non-finite
+// values ("nan", "inf", 1e999) and clamp to the supported range; absence means the default.
+bool readAppearance (const juce::ValueTree& ui, const char* name, float lo, float hi, float& out)
+{
+    const auto v = ui.getProperty (name);
+    if (v.isVoid())
+        return false;
+    float d = 0.0f;
+    if (v.isDouble() || v.isInt() || v.isInt64())
+        d = (float) (double) v;
+    else
+    {
+        const auto s = v.toString().trim();
+        if (s.isEmpty() || ! s.containsOnly ("0123456789+-.eE") || ! s.containsAnyOf ("0123456789"))
+            return false;
+        d = (float) s.getDoubleValue();
+    }
+    if (! std::isfinite (d))
+        return false;
+    out = juce::jlimit (lo, hi, d);
+    return true;
+}
+
 // Tempo and key again, from the separated parts: drums for the beat, bass and the rest for the key.
 analysis::Result analyseFromStems (const LoadedSample& s, const std::vector<StereoPtr>& stems, const juce::StringArray& names)
 {
@@ -1590,6 +1613,13 @@ juce::ValueTree FlayrChopProcessor::buildUiState() const
     ui.setProperty ("chopCount", chopCountUI, nullptr);
     ui.setProperty ("snap", snapUI, nullptr);
     ui.setProperty ("followMidi", followMidiUI, nullptr);
+
+    // Appearance is UI state, not an audio parameter: no host automation, no DSP involvement.
+    const auto appearance = theme.getSettings();
+    ui.setProperty ("hue", (double) appearance.hue, nullptr);
+    ui.setProperty ("saturation", (double) appearance.saturation, nullptr);
+    ui.setProperty ("contrast", (double) appearance.contrast, nullptr);
+    ui.setProperty ("glow", (double) appearance.glow, nullptr);
     return ui;
 }
 
@@ -1818,6 +1848,16 @@ void FlayrChopProcessor::applyState (const juce::XmlElement& xml)
     snapUI = ui.getProperty ("snap", true);
     followMidiUI = ui.getProperty ("followMidi", true); // projects from before the option follow too
 
+    // Projects saved before the appearance controls existed keep the stock palette.
+    ui::ThemeSettings appearance;
+    readAppearance (ui, "hue", ui::ThemeSettings::hueMin, ui::ThemeSettings::hueMax, appearance.hue);
+    readAppearance (ui, "saturation", ui::ThemeSettings::saturationMin, ui::ThemeSettings::saturationMax,
+                    appearance.saturation);
+    readAppearance (ui, "contrast", ui::ThemeSettings::contrastMin, ui::ThemeSettings::contrastMax,
+                    appearance.contrast);
+    readAppearance (ui, "glow", ui::ThemeSettings::glowMin, ui::ThemeSettings::glowMax, appearance.glow);
+    theme.setSettings (appearance);
+
     const auto s = cleanSampleState (root.getChildWithName ("Sample"));
     const auto path = s.getProperty ("path").toString();
     if (s.isValid() && path.isNotEmpty())
@@ -1827,6 +1867,7 @@ void FlayrChopProcessor::applyState (const juce::XmlElement& xml)
         restoreSample (path, s.getProperty ("libraryPath").toString());
     }
     refreshStateSnapshot();
+    sendChangeMessage(); // an open editor repaints with the restored appearance
 }
 
 juce::AudioProcessorEditor* FlayrChopProcessor::createEditor() { return new FlayrChopEditor (*this); }
