@@ -24,7 +24,9 @@ public:
     std::function<void()> onDismissed; // closed by its own button
 
     static constexpr int preferredWidth = 336;
-    static constexpr int preferredHeight = 296;
+    static constexpr int preferredHeightBase = 296;
+    // The standalone app adds a row for its audio / MIDI settings (the window no longer has an Options menu).
+    static int preferredHeight() { return preferredHeightBase + (FlayrChopProcessor::showAudioSettings ? 30 : 0); }
 
 private:
     FlayrChopProcessor& proc;
@@ -38,6 +40,7 @@ private:
     juce::TextButton flayrBtn { "FLAYR" }, ultraBtn { "ULTRAVIOLET" }, cyberBtn { "CYBER" };
     juce::TextButton closeBtn { "x" };
     juce::TextButton multicolourBtn { "MULTICOLOUR WAVEFORM" };
+    juce::TextButton audioBtn { "AUDIO / MIDI SETTINGS..." };
 
     juce::Rectangle<int> previewArea;
     bool updating = false;

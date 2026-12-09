@@ -67,6 +67,12 @@ constexpr float cardRadius = 10.0f;
 juce::Font font (float size, bool bold = false);
 juce::Font monoFont (float size, bool bold = false);
 
+// A beveled, bordered button face (dark outline, lit top edge, shaded bottom edge), and text filled
+// with a white-to-sky-blue gradient. Used by the workspace tabs and the pad FX button.
+void drawBeveledButton (juce::Graphics&, juce::Rectangle<float> bounds, bool on, bool over, bool down, bool enabled,
+                        juce::Colour accent, juce::Colour panel);
+void drawSkyText (juce::Graphics&, const juce::String& label, juce::Rectangle<int> bounds, const juce::Font&, bool bright, bool enabled = true);
+
 juce::String padLabel (int pad, int padsPerBank = 16);
 juce::juce_wchar padKeyChar (int slot); // A W S E D F T G Y H U J K O L ;
 juce::String timeString (double seconds);

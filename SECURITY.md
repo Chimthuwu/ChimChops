@@ -63,9 +63,9 @@ Audio quality bugs and crashes that need no untrusted input are regular bugs: pl
 Every release includes `SHA256SUMS.txt`. Check your file against it:
 
 ```sh
-shasum -a 256 FlayrChop-*-macOS.dmg                    # macOS
-certutil -hashfile FlayrChop-*-Windows-Setup.exe SHA256  # Windows
-sha256sum FlayrChop-*-Linux-x64.tar.gz                   # Linux
+shasum -a 256 ChimiChop-*-macOS.dmg                    # macOS
+certutil -hashfile ChimiChop-*-Windows-Setup.exe SHA256  # Windows
+sha256sum ChimiChop-*-Linux-x64.tar.gz                   # Linux
 ```
 
 **macOS:** the DMG and plug-ins are signed with Flayr Labs' Apple Developer ID (team `NRNU83UJ68`) and notarized by Apple. To check:
@@ -80,7 +80,7 @@ You should see `Notarized Developer ID` and `Developer ID Application: Flayr Lab
 **Windows and Linux:** these files are built from the tagged source by GitHub Actions, in public, and carry a signed build provenance attestation. With the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify FlayrChop-*-Windows-Setup.exe --repo FlayrLabs/flayr-chop
+gh attestation verify ChimiChop-*-Windows-Setup.exe --repo Chimthuwu/ChimChops
 ```
 
 The Windows installer isn't Authenticode-signed yet, so Windows SmartScreen may warn about it.

@@ -199,6 +199,7 @@ int main (int argc, char** argv)
         // The three contextual workspaces, at the default size.
         if (e != nullptr)
         {
+            e->setBankLayout (2, 0b0011);
             e->setWorkspaceTab (0);
             writeShot ("-pad");
 

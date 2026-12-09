@@ -203,6 +203,9 @@ public:
     // and the project-state restore, read by every UI component and by the LookAndFeel.
     ui::Theme theme;
 
+    // Set by the standalone app (it owns the audio device); empty inside a plug-in host.
+    static inline std::function<void()> showAudioSettings;
+
     juce::AudioProcessorValueTreeState apvts;
     chop::Sampler sampler;
     std::atomic<double> hostBpm { 0.0 };

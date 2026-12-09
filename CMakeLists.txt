@@ -135,6 +135,12 @@ set(FLAYR_CHOP_SOURCES
     Source/ui/WaveformToolbar.cpp)
 
 target_sources(FlayrChop PRIVATE ${FLAYR_CHOP_SOURCES})
+
+# The standalone app uses our own window (dark title bar, no Options button) instead of JUCE's stock one.
+if(TARGET FlayrChop_Standalone)
+    target_sources(FlayrChop_Standalone PRIVATE Source/StandaloneApp.cpp)
+    target_compile_definitions(FlayrChop_Standalone PRIVATE JUCE_USE_CUSTOM_PLUGIN_STANDALONE_APP=1)
+endif()
 target_include_directories(FlayrChop PRIVATE Source)
 if(FLAYR_CHOP_TEST_HOOKS)
     target_compile_definitions(FlayrChop PRIVATE FLAYR_CHOP_TEST_HOOKS=1)

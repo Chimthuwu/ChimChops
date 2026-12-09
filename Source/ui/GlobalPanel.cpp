@@ -103,7 +103,7 @@ GlobalPanel::GlobalPanel (FlayrChopProcessor& p) : proc (p)
 void GlobalPanel::setupKnob (Knob& k, const juce::String& name, const juce::String& paramId)
 {
     addAndMakeVisible (k.slider);
-    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 84, 22);
+    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 84, 16);
     addAndMakeVisible (k.label);
     k.label.setText (name, juce::dontSendNotification);
     k.label.setFont (font (11.5f, true));
@@ -136,35 +136,33 @@ void GlobalPanel::resized()
     // Fixed minimums for every group; whatever is left over is shared by importance (knobs first,
     // then the auto-chop action) up to a sensible cap per group.
     constexpr int rowGap = 8;
-    int knobH = 82, toggleH = 32, quantH = 30, chopLabelH = 16, comboH = 30, chopBtnH = 36;
-    const int minimum = knobH * 2 + toggleH + quantH + chopLabelH + comboH + chopBtnH + rowGap * 5;
+    // One row of seven knobs across the whole width: each knob can be as big as its column allows.
+    const int knobCol = r.getWidth() / 7;
+    int knobH = 100, toggleH = 32, quantH = 30, chopLabelH = 16, comboH = 30, chopBtnH = 36;
+    const int knobCap = juce::jmax (0, knobCol - 4 + 32 - knobH); // label 16 + value box 16, so the cap fits its column
+    const int minimum = knobH + toggleH + quantH + chopLabelH + comboH + chopBtnH + rowGap * 5;
     int spare = juce::jmax (0, r.getHeight() - minimum);
     auto give = [&spare] (int& value, int share, int cap) {
         const int add = juce::jmin (spare, cap, spare * share / 100 + 1);
         value += juce::jmax (0, add);
         spare -= juce::jmax (0, add);
     };
-    give (knobH, 30, 40);
+    give (knobH, 70, knobCap);
     give (chopBtnH, 40, 30);
     give (toggleH, 40, 12);
     give (comboH, 50, 8);
     give (quantH, 50, 8);
-    knobH += spare / 4; // anything beyond the caps goes back to the knobs
+    knobH += juce::jmin (spare / 2, juce::jmax (0, knobCap - (knobH - 100))); // leftovers: bigger knobs, up to what the width allows
 
-    // Four columns: Volume, Filter, Velocity, OTT; then Pitch, Attack, Release centred beneath.
-    const int kw = r.getWidth() / 4;
-    auto layoutKnobs = [&] (std::initializer_list<Knob*> row) {
+    {
         auto knobs = r.removeFromTop (knobH);
-        knobs.removeFromLeft ((4 - (int) row.size()) * kw / 2);
-        for (auto* k : row)
+        for (auto* k : { &volume, &filter, &velocity, &ott, &pitch, &attack, &release })
         {
-            auto c = knobs.removeFromLeft (kw).reduced (4, 0);
+            auto c = knobs.removeFromLeft (knobCol).reduced (2, 0);
             k->label.setBounds (c.removeFromTop (16));
             k->slider.setBounds (c);
         }
-    };
-    layoutKnobs ({ &volume, &filter, &velocity, &ott });
-    layoutKnobs ({ &pitch, &attack, &release });
+    }
     r.removeFromTop (rowGap);
     auto row = r.removeFromTop (toggleH);
     const int bw = row.getWidth() / 4;

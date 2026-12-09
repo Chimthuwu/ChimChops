@@ -11,7 +11,7 @@ constexpr int insetX = 12, insetY = 9;
 constexpr int knobRowHeight = 82, actionRowHeight = 26, stemRowHeight = 24;
 constexpr int stemCaptionHeight = 12, stemGap = 7, footerHeight = 22;
 
-int knobRows (int width) { return width >= 454 ? 1 : 2; }
+int knobRows (int) { return 2; } // seven knobs and the FX button: two rows of four
 int actionRows (int) { return 1; } // Reverse, Stretch and Favorite always fit one row
 int stemColumns (int width) { return width >= 414 ? kMaxStems : 3; }
 }
@@ -20,40 +20,45 @@ void PadInspector::FxToggle::paintButton (juce::Graphics& g, bool over, bool dow
 {
     const auto& theme = proc.theme;
     const bool on = getToggleState();
-    auto r = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (on ? theme.accent().withAlpha (0.18f) : (over || down ? theme.panel().brighter (0.08f) : theme.panel().brighter (0.04f)));
-    g.fillRoundedRectangle (r, 5.0f);
-    g.setColour (on || hasEffects ? theme.accent() : (over ? theme.border().brighter (0.2f) : theme.border()));
-    g.drawRoundedRectangle (r, 5.0f, on ? 1.6f : 1.0f);
+    const auto bounds = getLocalBounds().toFloat();
+    drawBeveledButton (g, bounds, on || hasEffects, over, down, isEnabled(), theme.accent(), theme.panel().brighter (0.07f));
 
-    const auto ink = on || over || hasEffects ? theme.accent() : textMid;
-    g.setColour (ink);
-    const auto c = r.getCentre();
+    const float h = bounds.getHeight();
+    const auto c = bounds.getCentre();
     if (on)
     {
-        // A return arrow: back to the normal pad controls.
+        // A return arrow: back to the normal pad controls. Drawn in the same white-to-sky tint as the text.
+        const float s = juce::jlimit (0.5f, 1.8f, h / 44.0f);
         juce::Path hook;
-        hook.startNewSubPath (c.x + 7.0f, c.y + 5.0f);
-        hook.lineTo (c.x + 7.0f, c.y - 0.5f);
-        hook.quadraticTo (c.x + 7.0f, c.y - 5.0f, c.x + 2.5f, c.y - 5.0f);
-        hook.lineTo (c.x - 4.0f, c.y - 5.0f);
-        g.strokePath (hook, juce::PathStrokeType (1.9f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        hook.startNewSubPath (c.x + 9.0f * s, c.y + 8.0f * s);
+        hook.lineTo (c.x + 9.0f * s, c.y - 1.0f * s);
+        hook.quadraticTo (c.x + 9.0f * s, c.y - 7.0f * s, c.x + 3.0f * s, c.y - 7.0f * s);
+        hook.lineTo (c.x - 6.0f * s, c.y - 7.0f * s);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white, 0.0f, c.y - 12.0f * s, juce::Colour (0xff6fc8ff), 0.0f, c.y + 8.0f * s, false));
+        g.strokePath (hook, juce::PathStrokeType (juce::jmax (2.0f, 2.8f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         juce::Path head;
-        head.addTriangle (c.x - 9.5f, c.y - 5.0f, c.x - 3.5f, c.y - 9.5f, c.x - 3.5f, c.y - 0.5f);
+        head.addTriangle (c.x - 13.0f * s, c.y - 7.0f * s, c.x - 5.0f * s, c.y - 13.0f * s, c.x - 5.0f * s, c.y - 1.0f * s);
         g.fillPath (head);
     }
     else
     {
-        g.setFont (font (textSmall + 1.0f, true));
-        g.drawText ("FX", getLocalBounds(), juce::Justification::centred, false);
+        drawSkyText (g, "FX", getLocalBounds(), font (juce::jlimit (11.0f, 24.0f, h * 0.36f), true), true, isEnabled());
         if (hasEffects)
-            g.fillEllipse (r.getRight() - 9.0f, r.getY() + 4.0f, 4.5f, 4.5f);
+        {
+            g.setColour (theme.accent());
+            g.fillEllipse (bounds.getRight() - 12.0f, bounds.getY() + 7.0f, 5.5f, 5.5f);
+        }
     }
 }
 
 PadInspector::PadInspector (FlayrChopProcessor& processor, EqEditor& eqEditor) : proc (processor), eq (eqEditor)
 {
     addAndMakeVisible (fxBtn);
+    addAndMakeVisible (fxCaption);
+    fxCaption.setFont (font (9.5f, true));
+    fxCaption.setColour (juce::Label::textColourId, dim);
+    fxCaption.setJustificationType (juce::Justification::centred);
+    fxCaption.setInterceptsMouseClicks (false, false);
     fxBtn.setClickingTogglesState (false);
     fxBtn.setTitle ("Pad FX");
     fxBtn.onClick = [this] { setFxMode (! fxMode); };
@@ -541,6 +546,8 @@ void PadInspector::updateContext()
     }
     for (auto* c : std::initializer_list<juce::Component*> { &outCaption, &padOut, &resetFxBtn })
         c->setVisible (fxMode);
+    fxCaption.setVisible (fxMode || ! empty);
+    fxCaption.setText (fxMode ? "BACK" : "FX / EQ", juce::dontSendNotification);
     createSlice.setVisible (empty && ! fxMode);
     createSlice.setEnabled (proc.hasSample());
     assignRange.setVisible (empty && ! fxMode && proc.hasSample());
@@ -550,10 +557,9 @@ void PadInspector::updateContext()
 
 void PadInspector::layoutKnobs (juce::Rectangle<int> area)
 {
-    const bool oneRow = knobRows (getWidth()) == 1;
     const int count = 7;
-    const int perRow = oneRow ? count : 4;
-    const int rows = (count + perRow - 1) / perRow;
+    const int perRow = 4;
+    const int rows = 2;
     const int kw = area.getWidth() / perRow;
     const int kh = area.getHeight() / rows;
 
@@ -565,22 +571,34 @@ void PadInspector::layoutKnobs (juce::Rectangle<int> area)
         knobs[n]->label.setBounds (c.removeFromTop (13));
         knobs[n]->slider.setBounds (c);
     }
+
+    // The FX button is the eighth cell, next to SPEED and under ATTACK, as big as a knob.
+    placeFxButton (juce::Rectangle<int> (area.getX() + 3 * kw, area.getY() + kh, kw, kh).reduced (2, 0));
+}
+
+void PadInspector::placeFxButton (juce::Rectangle<int> cell)
+{
+    fxCaption.setBounds (cell.removeFromTop (13));
+    const int side = juce::jmax (24, juce::jmin (cell.getWidth() - 4, cell.getHeight() - 15 - 2));
+    fxBtn.setBounds (cell.withSizeKeepingCentre (side, side).withY (cell.getY() + 1));
 }
 
 void PadInspector::layoutFx (juce::Rectangle<int> area)
 {
-    // Eight effect knobs in two rows of four, then the output routing and the effects reset.
+    // Eight effect knobs and the return button in a 3 x 3 grid (the return arrow sits in the last
+    // cell, the corner the FX button was in), then the output routing and the effects reset.
     auto bottom = area.removeFromBottom (30);
     area.removeFromBottom (6);
-    const int kw = area.getWidth() / 4;
-    const int kh = juce::jlimit (74, 120, area.getHeight() / 2);
+    const int kw = area.getWidth() / 3;
+    const int kh = juce::jlimit (70, 124, area.getHeight() / 3);
     Knob* knobs[] = { &fxDrive, &fxCrush, &fxChorus, &fxDelayMix, &fxDelayTime, &fxDelayFeedback, &fxReverbMix, &fxReverbSize };
     for (int n = 0; n < 8; ++n)
     {
-        auto c = juce::Rectangle<int> (area.getX() + (n % 4) * kw, area.getY() + (n / 4) * kh, kw, kh).reduced (2, 4);
+        auto c = juce::Rectangle<int> (area.getX() + (n % 3) * kw, area.getY() + (n / 3) * kh, kw, kh).reduced (2, 2);
         knobs[n]->label.setBounds (c.removeFromTop (14));
         knobs[n]->slider.setBounds (c);
     }
+    placeFxButton (juce::Rectangle<int> (area.getX() + 2 * kw, area.getY() + 2 * kh, kw, kh).reduced (2, 2));
     outCaption.setBounds (bottom.removeFromLeft (52));
     resetFxBtn.setBounds (bottom.removeFromRight (82).reduced (0, 2));
     bottom.removeFromRight (6);
@@ -597,7 +615,6 @@ void PadInspector::resized()
         clearBtn.setBounds (header.removeFromRight (55).reduced (0, 1));
         header.removeFromRight (6);
     }
-    fxBtn.setBounds (header.removeFromRight (44).reduced (0, 1));
     title.setBounds (header);
     auto infoRow = r.removeFromTop (16);
     noteBtn.setBounds (infoRow.removeFromRight (62));
@@ -624,6 +641,8 @@ void PadInspector::resized()
         for (auto& b : padStems)
             b.setVisible (false);
         auto row = r.removeFromTop (26);
+        fxBtn.setBounds (row.removeFromRight (52).reduced (0, 0));
+        fxCaption.setBounds ({});
         createSlice.setBounds (row.removeFromLeft (juce::jmin (170, row.getWidth() / 2)).reduced (0, 1));
         assignRange.setBounds (row.removeFromLeft (164).reduced (2, 1));
         return;

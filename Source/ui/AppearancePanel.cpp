@@ -4,6 +4,13 @@ namespace ui
 {
 AppearancePanel::AppearancePanel (FlayrChopProcessor& p) : proc (p)
 {
+    addChildComponent (audioBtn);
+    audioBtn.setVisible (static_cast<bool> (FlayrChopProcessor::showAudioSettings));
+    audioBtn.setTooltip ("Choose the audio output, sample rate, buffer size and MIDI inputs");
+    audioBtn.onClick = [] {
+        if (FlayrChopProcessor::showAudioSettings)
+            FlayrChopProcessor::showAudioSettings();
+    };
     const auto configure = [this] (juce::Slider& s, double lo, double hi, const char* tip, float value)
     {
         s.setRange (lo, hi, 1.0);
@@ -136,6 +143,11 @@ void AppearancePanel::resized()
     auto last = r.removeFromTop (20);
     resetBtn.setBounds (last.removeFromRight (74));
     multicolourBtn.setBounds (last.withTrimmedRight (6));
+    if (audioBtn.isVisible())
+    {
+        r.removeFromTop (10);
+        audioBtn.setBounds (r.removeFromTop (20));
+    }
     closeBtn.setBounds (getLocalBounds().removeFromTop (30).removeFromRight (30).reduced (7, 7));
 }
 

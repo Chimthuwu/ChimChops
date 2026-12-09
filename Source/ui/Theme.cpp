@@ -322,8 +322,68 @@ void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int 
     g.fillPath (pointer, juce::AffineTransform::rotation (ang).translated (c.x, c.y));
 }
 
+void drawBeveledButton (juce::Graphics& g, juce::Rectangle<float> bounds, bool on, bool over, bool down, bool enabled,
+                        juce::Colour accent, juce::Colour panel)
+{
+    const float alpha = enabled ? 1.0f : 0.4f;
+    const float rad = juce::jlimit (4.0f, 9.0f, bounds.getHeight() * 0.22f);
+    auto r = bounds.reduced (1.0f);
+
+    // Face: a soft vertical gradient, tinted with the accent while the button is on.
+    auto top = panel.brighter (down ? 0.02f : 0.14f);
+    auto bottom = panel.darker (0.35f);
+    if (on)
+    {
+        top = top.interpolatedWith (accent, 0.30f);
+        bottom = bottom.interpolatedWith (accent, 0.12f);
+    }
+    if (over && ! down)
+    {
+        top = top.brighter (0.07f);
+        bottom = bottom.brighter (0.05f);
+    }
+    g.setGradientFill (juce::ColourGradient (top.withMultipliedAlpha (alpha), 0.0f, r.getY(), bottom.withMultipliedAlpha (alpha), 0.0f, r.getBottom(), false));
+    g.fillRoundedRectangle (r, rad);
+
+    // Bevel: lit edge on top, shade on the bottom (swapped while pressed).
+    auto lit = juce::Colours::white.withAlpha (down ? 0.04f : 0.16f * alpha);
+    auto shade = juce::Colours::black.withAlpha ((down ? 0.10f : 0.40f) * alpha);
+    g.setColour (lit);
+    g.drawRoundedRectangle (r.reduced (1.0f).withBottom (r.getBottom() - r.getHeight() * 0.5f), rad - 1.0f, 1.0f);
+    g.setColour (shade);
+    g.drawLine (r.getX() + rad, r.getBottom() - 1.5f, r.getRight() - rad, r.getBottom() - 1.5f, 1.2f);
+
+    // Border: black outline, with an accent ring on the active button.
+    g.setColour (juce::Colours::black.withAlpha (0.85f * alpha));
+    g.drawRoundedRectangle (bounds.reduced (0.5f), rad + 1.0f, 1.3f);
+    if (on)
+    {
+        g.setColour (accent.withAlpha (0.9f * alpha));
+        g.drawRoundedRectangle (bounds.reduced (1.6f), rad, 1.4f);
+    }
+}
+
+void drawSkyText (juce::Graphics& g, const juce::String& label, juce::Rectangle<int> bounds, const juce::Font& f, bool bright, bool enabled)
+{
+    const auto white = juce::Colours::white;
+    const auto sky = juce::Colour (0xff6fc8ff);
+    const float alpha = enabled ? 1.0f : 0.4f;
+    const float t = (float) bounds.getY(), h = (float) juce::jmax (1, bounds.getHeight());
+    g.setGradientFill (juce::ColourGradient ((bright ? white : white.withAlpha (0.82f)).withMultipliedAlpha (alpha), 0.0f, t + h * 0.25f,
+                                             (bright ? sky : sky.withAlpha (0.78f)).withMultipliedAlpha (alpha), 0.0f, t + h * 0.85f, false));
+    g.setFont (f);
+    g.drawText (label, bounds, juce::Justification::centred, true);
+}
+
 void LookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down)
 {
+    if (b.getProperties().contains ("workspacetab"))
+    {
+        drawBeveledButton (g, b.getLocalBounds().toFloat(), b.getToggleState(), over, down, b.isEnabled(),
+                           theme ? theme->accent() : accentBase, theme ? theme->panel().brighter (0.07f) : surfaceRaised);
+        return;
+    }
+
     const auto acc = theme ? theme->accent() : accentBase;
     const auto borderC = theme ? theme->border() : line;
     const auto borderStrong = theme ? theme->border().brighter (0.22f) : lineStrong;
@@ -394,6 +454,11 @@ void LookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, cons
 
 void LookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
 {
+    if (b.getProperties().contains ("workspacetab"))
+    {
+        drawSkyText (g, b.getButtonText(), b.getLocalBounds().reduced (6, 1), font (textSmall + 2.0f, true), b.getToggleState(), b.isEnabled());
+        return;
+    }
     const bool primary = b.getProperties().contains ("primary");
     const bool isDanger = b.getProperties().contains ("danger");
     const bool on = b.getToggleState();

@@ -574,7 +574,7 @@ void FlayrChopEditor::resized()
     if (appearanceOpen)
     {
         const int w = juce::jmin (ui::AppearancePanel::preferredWidth, getWidth() - 24);
-        const int h = ui::AppearancePanel::preferredHeight;
+        const int h = ui::AppearancePanel::preferredHeight();
         const int x = juce::jlimit (10, juce::jmax (10, getWidth() - w - 10),
                                     transport.gearBounds().getRight() - w);
         appearance.setBounds (x, transport.getBottom() + 6, w, h);

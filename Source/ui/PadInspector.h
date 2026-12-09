@@ -66,6 +66,7 @@ private:
     void setupFxKnob (Knob&, const juce::String& name, double lo, double hi, double step, const juce::String& suffix = {});
     void editFx (const std::function<void (chop::PadFx&)>&, const juce::String& editName);
     void layoutFx (juce::Rectangle<int>);
+    void placeFxButton (juce::Rectangle<int> cell);
     void layoutKnobs (juce::Rectangle<int>);
     void updateContext();
     void editPad (const std::function<void (chop::Pad&)>&, const juce::String& editName = "Pad settings");
@@ -88,7 +89,7 @@ private:
 
     FxToggle fxBtn { proc };
     Knob fxDrive, fxCrush, fxChorus, fxDelayMix, fxDelayTime, fxDelayFeedback, fxReverbMix, fxReverbSize;
-    juce::Label outCaption;
+    juce::Label outCaption, fxCaption;
     juce::ComboBox padOut;
     juce::TextButton resetFxBtn { "RESET FX" };
 

@@ -35,13 +35,28 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup --version=6.7.1 -y --no-progress }
           & $iscc "/DAppVersion=$version" "/DSourceDir=$pwd\build\FlayrChop_artefacts\Release\VST3" packaging\windows\FlayrChop.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Portable zip (VST3 + standalone)
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $stage = "dist\ChimiChop-$version-Windows-Portable"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item -Recurse "build\FlayrChop_artefacts\Release\VST3\ChimiChop.vst3" $stage
+          Copy-Item "build\FlayrChop_artefacts\Release\Standalone\ChimiChop.exe" $stage
+          Copy-Item LICENSE $stage
+          Compress-Archive -Path $stage -DestinationPath "$stage.zip"
+          Remove-Item -Recurse -Force $stage
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*.exe
+          subject-path: |
+            dist/*.exe
+            dist/*.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.zip
           if-no-files-found: error
 
   linux:
@@ -68,10 +83,10 @@ jobs:
       - name: Package
         run: |
           version="${GITHUB_REF_NAME#v}"
-          pkg="FlayrChop-$version-Linux-x64"
+          pkg="ChimiChop-$version-Linux-x64"
           mkdir -p "dist/$pkg"
-          cp -R "build/FlayrChop_artefacts/Release/VST3/ChimChops.vst3" "dist/$pkg/"
-          cp -R "build/FlayrChop_artefacts/Release/LV2/ChimChops.lv2" "dist/$pkg/"
+          cp -R "build/FlayrChop_artefacts/Release/VST3/ChimiChop.vst3" "dist/$pkg/"
+          cp -R "build/FlayrChop_artefacts/Release/LV2/ChimiChop.lv2" "dist/$pkg/"
           cp packaging/linux/install.sh LICENSE "dist/$pkg/"
           tar -C dist -czf "dist/$pkg.tar.gz" "$pkg"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -109,6 +124,6 @@ jobs:
               exit 1
             fi
           else
-            gh release create "$tag" --draft --title "ChimChops ${tag#v}" --notes-file packaging/RELEASE_NOTES.md
+            gh release create "$tag" --draft --title "Chimi Chop ${tag#v}" --notes-file packaging/RELEASE_NOTES.md
           fi
           gh release upload "$tag" dist/* --clobber

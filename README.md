@@ -113,17 +113,17 @@ More captures (every bank layout, a floating bank, the minimum and expanded wind
 
 ## Install
 
-Grab the latest version from **[Releases](https://github.com/FlayrLabs/flayr-chop/releases/latest)**.
+Grab the latest version from **[Releases](https://github.com/Chimthuwu/ChimChops/releases/latest)**.
 
 | Your computer | Download | Formats |
 |---|---|---|
-| Mac (Apple silicon or Intel, macOS 11+) | `FlayrChop-<version>-macOS.dmg` | AU + VST3 |
-| Windows 10/11 (64-bit) | `FlayrChop-<version>-Windows-Setup.exe` | VST3 |
-| Linux (x64) | `FlayrChop-<version>-Linux-x64.tar.gz` | VST3 + LV2 |
+| Mac (Apple silicon or Intel, macOS 11+) | `ChimiChop-<version>-macOS.dmg` (not published for every release: the signed build needs a Mac, so check the release page) | AU + VST3 |
+| Windows 10/11 (64-bit) | `ChimiChop-<version>-Windows-Setup.exe` (installer) or `ChimiChop-<version>-Windows-Portable.zip` (VST3 + standalone app) | VST3, standalone |
+| Linux (x64) | `ChimiChop-<version>-Linux-x64.tar.gz` | VST3 + LV2 |
 
 ### Mac
 1. Open the DMG.
-2. Drag **ChimChops.component** onto **Drag AU here** and **ChimChops.vst3** onto **Drag VST3 here**.
+2. Drag **ChimiChop.component** onto **Drag AU here** and **ChimiChop.vst3** onto **Drag VST3 here**.
 3. Restart your DAW. ChimiChop is an instrument: load it on a software instrument / MIDI track.
 
 ### Windows
@@ -131,8 +131,8 @@ Run the installer. It puts the plug-in in `C:\Program Files\Common Files\VST3`.
 
 ### Linux
 ```sh
-tar xzf FlayrChop-*-Linux-x64.tar.gz
-cd FlayrChop-*-Linux-x64 && ./install.sh     # installs to ~/.vst3 and ~/.lv2
+tar xzf ChimiChop-*-Linux-x64.tar.gz
+cd ChimiChop-*-Linux-x64 && ./install.sh     # installs to ~/.vst3 and ~/.lv2
 ```
 
 ### The stem model
