@@ -4,9 +4,11 @@
 // tested without a host. Audio data is prepared off the audio thread (see Renderer.h) and handed
 // over through Published<T> snapshots, so nothing here allocates or locks while playing.
 
+#include "PadFx.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -60,6 +62,7 @@ struct Pad
     int choke = 0;          // 0 = none, otherwise pads in the same group cut each other
     uint32_t stemMask = 0xffffffffu;
     bool favorite = false;  // locked: auto-chop leaves this pad alone
+    PadFx fx;               // the pad's own EQ, effects and output bus
 
     bool hasCue() const { return cue >= 0.0; }
     double lengthFactor() const { return 1.0 + (double) stretch * 0.01; }
@@ -286,18 +289,24 @@ public:
         preview = Voice {};
         previewView.on.store (false);
         followVoice.store (-1);
-        for (auto& f : filt)
-            f.reset();
-        filterSmoothed = 0.0f;
+        resetFilter();
         clock = 0;
+        // Per-pad strips: every delay line is sized here, never on the audio thread.
+        for (auto& strip : strips)
+            strip.prepare (sampleRate);
+        padL.assign ((size_t) kNumPads * kChunk, 0.0f);
+        padR.assign ((size_t) kNumPads * kChunk, 0.0f);
+        stripAwake.fill (false);
+        quietSamples.fill (0);
     }
 
     // Audio thread: start the global filter over (after non-finite output).
     void resetFilter()
     {
-        for (auto& f : filt)
-            f.reset();
-        filterSmoothed = 0.0f;
+        for (auto& bus : filt)
+            for (auto& f : bus)
+                f.reset();
+        filterSmoothed.fill (0.0f);
     }
 
     void noteOn (int note, float velocity, const Context& c, int channel = 1, int padOverride = -1)
@@ -529,66 +538,42 @@ public:
         if (preview.active && ! preview.released)
             t = std::max (t, std::abs (preview.endPos - preview.pos) / std::max (1e-9, std::abs (preview.inc))
                                    / std::max (1.0, sr));
+        for (bool awake : stripAwake)
+            if (awake)
+            {
+                t = std::max (t, 3.0); // a pad's delay / reverb tail is still ringing
+                break;
+            }
         return std::min (t, 30.0);
     }
 
+    // One output bus: a stereo pair the host gave us.
+    struct BusOut
+    {
+        float* l = nullptr;
+        float* r = nullptr;
+    };
+
     void render (float* outL, float* outR, int n, const Context& c)
     {
-        // The preview follows a new render (key or tempo changed) from the same spot in the song.
-        if (preview.active && ! preview.released && c.rendered != nullptr && c.rendered != preview.rendered)
+        BusOut bus { outL, outR };
+        renderBuses (&bus, 1, n, c);
+    }
+
+    // All output buses (bus 0 is the main output; a bus the host has not enabled has null pointers).
+    // A pad routed to a bus that is not enabled plays on the main output instead, so nothing is ever
+    // silent because of routing.
+    void renderBuses (const BusOut* buses, int numBuses, int n, const Context& c)
+    {
+        numBuses = std::clamp (numBuses, 1, kMaxOutputBuses);
+        for (int done = 0; done < n; done += kChunk)
         {
-            const double at = previewSourceSec();
-            startPreview (at, c);
-        }
-
-        // Stem weights per voice are fixed for the block.
-        const int numStems = c.g.numStems;
-        for (auto* vp : allVoices())
-        {
-            auto& v = *vp;
-            if (! v.active)
-                continue;
-            v.useFull = true;
-            if (v.buf == nullptr && numStems > 0 && v.rendered != nullptr && (int) v.rendered->stems.size() >= numStems)
-            {
-                for (int s = 0; s < numStems; ++s)
-                {
-                    v.w[(size_t) s] = ((v.stemMask >> s) & 1u) ? c.g.stemGain[(size_t) s] : 0.0f;
-                    if (std::abs (v.w[(size_t) s] - 1.0f) > 1e-4f)
-                        v.useFull = false;
-                }
-            }
-        }
-
-        for (auto* v : allVoices())
-            if (v->active)
-                renderVoice (*v, outL, outR, n, numStems);
-        if (! preview.active)
-            previewView.on.store (false, std::memory_order_relaxed);
-        else
-            previewView.sourceSec.store ((float) previewSourceSec(), std::memory_order_relaxed);
-
-        applyFilter (outL, outR, n, c.g.filter);
-
-        for (int i = 0; i < n; ++i)
-        {
-            outL[i] *= c.g.gain;
-            outR[i] *= c.g.gain;
-        }
-
-        for (int i = 0; i < kMaxVoices; ++i)
-        {
-            const auto& v = voices[(size_t) i];
-            auto& view = views[(size_t) i];
-            view.pad.store (v.active ? v.pad : -1, std::memory_order_relaxed);
-            if (! v.active && followVoice.load (std::memory_order_relaxed) == i)
-                followVoice.store (-1, std::memory_order_relaxed);
-            if (v.active && v.rendered != nullptr)
-            {
-                const double renderedPos = v.buf != nullptr ? v.bufOrigin + v.pos * v.bufScale : v.pos;
-                view.sourceSec.store ((float) (renderedPos / v.rendered->positionsPerSecond), std::memory_order_relaxed);
-                view.level.store (v.env, std::memory_order_relaxed);
-            }
+            const int chunk = std::min (kChunk, n - done);
+            std::array<BusOut, kMaxOutputBuses> sub {};
+            for (int b = 0; b < numBuses; ++b)
+                if (buses[b].l != nullptr && buses[b].r != nullptr)
+                    sub[(size_t) b] = { buses[b].l + done, buses[b].r + done };
+            renderChunk (sub, numBuses, chunk, c);
         }
     }
 
@@ -703,6 +688,140 @@ private:
         return *best;
     }
 
+    static constexpr int kChunk = 1024;
+
+    void renderChunk (std::array<BusOut, kMaxOutputBuses>& bus, int numBuses, int n, const Context& c)
+    {
+        // The preview follows a new render (key or tempo changed) from the same spot in the song.
+        if (preview.active && ! preview.released && c.rendered != nullptr && c.rendered != preview.rendered)
+        {
+            const double at = previewSourceSec();
+            startPreview (at, c);
+        }
+
+        // Stem weights per voice are fixed for the block.
+        const int numStems = c.g.numStems;
+        for (auto* vp : allVoices())
+        {
+            auto& v = *vp;
+            if (! v.active)
+                continue;
+            v.useFull = true;
+            if (v.buf == nullptr && numStems > 0 && v.rendered != nullptr && (int) v.rendered->stems.size() >= numStems)
+            {
+                for (int s = 0; s < numStems; ++s)
+                {
+                    v.w[(size_t) s] = ((v.stemMask >> s) & 1u) ? c.g.stemGain[(size_t) s] : 0.0f;
+                    if (std::abs (v.w[(size_t) s] - 1.0f) > 1e-4f)
+                        v.useFull = false;
+                }
+            }
+        }
+
+        // Pads with their own EQ / effects render into a scratch pair and go through their strip;
+        // everything else is written straight to its bus, exactly as before.
+        const bool haveScratch = padL.size() >= (size_t) kNumPads * kChunk;
+        std::bitset<kNumPads> dirty;
+        for (auto* vp : allVoices())
+        {
+            auto& v = *vp;
+            if (! v.active)
+                continue;
+            float* dl = bus[0].l;
+            float* dr = bus[0].r;
+            if (c.pads != nullptr && (v.pad >= 0 && v.pad < kNumPads))
+            {
+                const auto& fx = c.pads->pads[(size_t) v.pad].fx;
+                if (haveScratch && (fx.active() || stripAwake[(size_t) v.pad]))
+                {
+                    dl = padL.data() + (size_t) v.pad * kChunk;
+                    dr = padR.data() + (size_t) v.pad * kChunk;
+                    dirty.set ((size_t) v.pad);
+                }
+                else if (fx.out > 0 && fx.out < numBuses && bus[(size_t) fx.out].l != nullptr)
+                {
+                    dl = bus[(size_t) fx.out].l;
+                    dr = bus[(size_t) fx.out].r;
+                }
+            }
+            renderVoice (v, dl, dr, n, numStems);
+        }
+        if (! preview.active)
+            previewView.on.store (false, std::memory_order_relaxed);
+        else
+            previewView.sourceSec.store ((float) previewSourceSec(), std::memory_order_relaxed);
+
+        if (haveScratch && c.pads != nullptr)
+            for (int p = 0; p < kNumPads; ++p)
+            {
+                const bool isDirty = dirty.test ((size_t) p);
+                if (! isDirty && ! stripAwake[(size_t) p])
+                    continue;
+                const auto& fx = c.pads->pads[(size_t) p].fx;
+                float* pl = padL.data() + (size_t) p * kChunk;
+                float* pr = padR.data() + (size_t) p * kChunk;
+                const float peak = strips[(size_t) p].process (pl, pr, n, fx);
+                const int dest = fx.out > 0 && fx.out < numBuses && bus[(size_t) fx.out].l != nullptr ? fx.out : 0;
+                for (int i = 0; i < n; ++i)
+                {
+                    bus[(size_t) dest].l[i] += pl[i];
+                    bus[(size_t) dest].r[i] += pr[i];
+                }
+                std::fill (pl, pl + n, 0.0f);
+                std::fill (pr, pr + n, 0.0f);
+
+                // A strip stays awake while a delay / reverb tail rings, then goes back to sleep.
+                if (isDirty && fx.hasTail())
+                {
+                    stripAwake[(size_t) p] = true;
+                    quietSamples[(size_t) p] = 0;
+                }
+                else if (isDirty && ! fx.hasTail())
+                {
+                    stripAwake[(size_t) p] = false;
+                }
+                else if (peak < 1e-5f || ! fx.hasTail())
+                {
+                    quietSamples[(size_t) p] += n;
+                    if (quietSamples[(size_t) p] > (int) (0.2 * sr) || ! fx.hasTail())
+                    {
+                        stripAwake[(size_t) p] = false;
+                        quietSamples[(size_t) p] = 0;
+                        strips[(size_t) p].reset();
+                    }
+                }
+                else
+                    quietSamples[(size_t) p] = 0;
+            }
+
+        for (int b = 0; b < numBuses; ++b)
+        {
+            if (bus[(size_t) b].l == nullptr)
+                continue; // a bus the host has switched off
+            applyFilter (bus[(size_t) b].l, bus[(size_t) b].r, n, c.g.filter, b);
+            for (int i = 0; i < n; ++i)
+            {
+                bus[(size_t) b].l[i] *= c.g.gain;
+                bus[(size_t) b].r[i] *= c.g.gain;
+            }
+        }
+
+        for (int i = 0; i < kMaxVoices; ++i)
+        {
+            const auto& v = voices[(size_t) i];
+            auto& view = views[(size_t) i];
+            view.pad.store (v.active ? v.pad : -1, std::memory_order_relaxed);
+            if (! v.active && followVoice.load (std::memory_order_relaxed) == i)
+                followVoice.store (-1, std::memory_order_relaxed);
+            if (v.active && v.rendered != nullptr)
+            {
+                const double renderedPos = v.buf != nullptr ? v.bufOrigin + v.pos * v.bufScale : v.pos;
+                view.sourceSec.store ((float) (renderedPos / v.rendered->positionsPerSecond), std::memory_order_relaxed);
+                view.level.store (v.env, std::memory_order_relaxed);
+            }
+        }
+    }
+
     void renderVoice (Voice& v, float* outL, float* outR, int n, int numStems)
     {
         const Stereo* single = v.buf != nullptr ? v.buf : (v.useFull ? v.rendered->full.get() : nullptr);
@@ -805,34 +924,36 @@ private:
         }
     }
 
-    void applyFilter (float* l, float* r, int n, float target)
+    void applyFilter (float* l, float* r, int n, float target, int bus)
     {
         if (! std::isfinite (target))
             target = 0.0f;
-        if (! std::isfinite (filterSmoothed))
+        auto& smoothed = filterSmoothed[(size_t) bus];
+        auto& state = filt[(size_t) bus];
+        if (! std::isfinite (smoothed))
             resetFilter(); // a NaN here would stick forever
-        if (std::abs (target) < 0.02f && std::abs (filterSmoothed) < 0.02f)
+        if (std::abs (target) < 0.02f && std::abs (smoothed) < 0.02f)
         {
-            filterSmoothed = 0.0f;
-            for (auto& f : filt)
+            smoothed = 0.0f;
+            for (auto& f : state)
                 f.reset();
             return;
         }
         const float k = 1.2f; // gentle resonance
         for (int i = 0; i < n; ++i)
         {
-            filterSmoothed += 0.002f * (target - filterSmoothed);
-            const float a = std::abs (filterSmoothed);
-            const bool high = filterSmoothed > 0.0f;
+            smoothed += 0.002f * (target - smoothed);
+            const float a = std::abs (smoothed);
+            const bool high = smoothed > 0.0f;
             const float hz = high ? 20.0f * std::pow (400.0f, a)          // 20 Hz .. 8 kHz
                                   : 20000.0f * std::pow (1.0f / 250.0f, a); // 20 kHz .. 80 Hz
             const float g = std::tan (3.14159265f * std::min (hz, (float) sr * 0.45f) / (float) sr);
             // Fade the filter in over the first few percent so the centre detent is seamless.
             const float mix = std::min (1.0f, a * 25.0f);
             float lo, hi;
-            filt[0].tick (l[i], g, k, lo, hi);
+            state[0].tick (l[i], g, k, lo, hi);
             l[i] += mix * ((high ? hi : lo) - l[i]);
-            filt[1].tick (r[i], g, k, lo, hi);
+            state[1].tick (r[i], g, k, lo, hi);
             r[i] += mix * ((high ? hi : lo) - r[i]);
         }
     }
@@ -841,8 +962,12 @@ private:
     bool pedalDown = false; // sustain (CC64): note-offs wait until the pedal comes up
     std::array<Voice, kMaxVoices> voices {};
     Voice preview {};
-    std::array<detail::Svf, 2> filt {};
-    float filterSmoothed = 0.0f;
+    std::array<std::array<detail::Svf, 2>, kMaxOutputBuses> filt {};
+    std::array<float, kMaxOutputBuses> filterSmoothed {};
+    std::array<PadStrip, kNumPads> strips;
+    std::vector<float> padL, padR; // kNumPads x kChunk scratch for pads that run through their strip
+    std::array<bool, kNumPads> stripAwake {};
+    std::array<int, kNumPads> quietSamples {};
     uint64_t clock = 0;
 };
 } // namespace chop

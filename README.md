@@ -52,7 +52,7 @@ stems you want.
 
 ## The interface
 
-One window, four contextual workspaces under the waveform. The waveform stays the centre of the
+One window, five contextual workspaces under the waveform. The waveform stays the centre of the
 instrument; the workspace below it changes with what you are doing.
 
 ![PAD workspace, Two Banks](docs/ui/after-banks-two.png)
@@ -72,6 +72,18 @@ instrument; the workspace below it changes with what you are doing.
   ready to edit.
 
 ![PATTERN workspace](docs/ui/after-pattern.png)
+
+- **FX.** A channel strip for each pad: a **5-band parametric EQ** drawn as a curve (drag a point
+  for frequency and gain, wheel for bandwidth, double-click to flatten it), then **drive**,
+  **bitcrush**, **chorus**, **delay** (time and feedback) and **reverb** (size), and an **output**
+  selector. Edits apply to every selected pad and are saved with the project and in undo. A pad
+  with a flat EQ and no effects skips the strip entirely, so 64 idle pads cost nothing.
+  **Separate mixer channels:** the plug-in offers 16 stereo outputs. Route a pad to *Out 2-16* and
+  enable that output in your host (FL Studio: the plug-in's output routing; Ableton: the extra
+  outputs; Bitwig: its multi-out); each routed pad then gets its own mixer channel. A pad routed to
+  an output the host has not enabled plays on the main output, so nothing goes silent.
+
+![FX workspace](docs/ui/after-fx.png)
 
 - **GLOBAL.** Volume, filter and velocity, then **Pitch** (the same transpose as the key target),
   **Attack** and **Release** (added to every pad's own envelope, 0 = as set), and the **Mono**,

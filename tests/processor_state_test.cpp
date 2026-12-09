@@ -393,6 +393,107 @@ static void testClipboardAndEmptySettings (const juce::File& longWav, const juce
 
 
 // Built-in rhythmic patterns: definitions, live playback on the pads, and the exported MIDI clip.
+static void testPadStrips (const juce::File& wav)
+{
+    FlayrChopProcessor proc;
+    proc.prepareToPlay (48000.0, 512);
+    CHECK (loadTrack (proc, wav), "strips: track did not load");
+    if (! proc.hasSample())
+        return;
+    proc.snapUI = false;
+    int pad = -1;
+    for (int i = 0; i < chop::kNumPads && pad < 0; ++i)
+        if (proc.getPad (i).hasCue())
+            pad = i;
+    CHECK (pad >= 0, "strips: the track has a slice to play");
+    if (pad < 0)
+        return;
+
+    // Settings on a pad survive save/restore and undo/redo.
+    chop::PadFx fx;
+    fx.out = 4;
+    fx.eqGain[2] = -6.0f;
+    fx.eqFreq[2] = 900.0f;
+    fx.drive = 0.5f;
+    fx.delayMix = 0.25f;
+    fx.reverbMix = 0.4f;
+    proc.updatePads ({ pad }, [fx] (chop::Pad& p) { p.fx = fx; }, "test strip");
+    CHECK (proc.getPad (pad).fx == fx, "strips: the edit lands");
+    juce::MemoryBlock saved;
+    proc.getStateInformation (saved);
+    FlayrChopProcessor copy;
+    copy.prepareToPlay (48000.0, 512);
+    copy.setStateInformation (saved.getData(), (int) saved.getSize());
+    CHECK (waitIdle (copy), "strips: restore still busy");
+    CHECK (copy.getPad (pad).fx == fx, "strips: a pad's EQ, effects and output survive save and restore");
+    CHECK (proc.getPad (pad == 0 ? 1 : 0).fx == chop::PadFx {}, "strips: other pads stay clean");
+    CHECK (proc.undo() && proc.getPad (pad).fx == chop::PadFx {}, "strips: undo removes the strip settings");
+    CHECK (proc.redo() && proc.getPad (pad).fx == fx, "strips: redo brings them back");
+
+    // A tampered state string is clamped, never trusted.
+    {
+        const auto bad = chop::PadFx::fromString ("99;1,2,3,4,5;99,99,99,99,99;50,50,50,50,50;9,9,9,9,-3,1,1,1");
+        CHECK (bad.out == chop::kMaxOutputBuses - 1 && bad.eqGain[0] == chop::PadFx::eqMaxGain && bad.eqFreq[0] == chop::PadFx::eqMinHz,
+               "strips: out-of-range values from a project are clamped");
+    }
+
+    // Multiple outputs: enable Out 2 and route the pad there.
+    auto layout = proc.getBusesLayout();
+    CHECK (layout.outputBuses.size() == chop::kMaxOutputBuses, "strips: %d output buses declared", layout.outputBuses.size());
+    CHECK (! layout.outputBuses[1].isDisabled() == false, "strips: extra outputs start switched off");
+    layout.outputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+    CHECK (proc.setBusesLayout (layout), "strips: the host can enable Out 2");
+    proc.prepareToPlay (48000.0, 512);
+    proc.updatePads ({ pad }, [] (chop::Pad& p) { p.fx = chop::PadFx {}; p.fx.out = 1; }, "route");
+
+    auto run = [&] (int channels) {
+        juce::AudioBuffer<float> audio (channels, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, proc.getPadNote (pad), (juce::uint8) 127), 0);
+        float main = 0.0f, extra = 0.0f;
+        for (int b = 0; b < 40; ++b)
+        {
+            proc.processBlock (audio, midi);
+            midi.clear();
+            main = juce::jmax (main, audio.getMagnitude (0, 0, 512), audio.getMagnitude (1, 0, 512));
+            if (channels >= 4)
+                extra = juce::jmax (extra, audio.getMagnitude (2, 0, 512), audio.getMagnitude (3, 0, 512));
+        }
+        return std::pair<float, float> { main, extra };
+    };
+    const auto routed = run (4);
+    CHECK (routed.second > 0.01f && routed.first < 1e-6f, "strips: a pad routed to Out 2 is on channels 3-4 only (main %.4f, out2 %.4f)", routed.first, routed.second);
+
+    // Switch Out 2 off again: the same pad plays on the main output.
+    layout.outputBuses.getReference (1) = juce::AudioChannelSet::disabled();
+    CHECK (proc.setBusesLayout (layout), "strips: the host can disable Out 2");
+    proc.prepareToPlay (48000.0, 512);
+    const auto fallback = run (2);
+    CHECK (fallback.first > 0.01f, "strips: with Out 2 off the pad plays on main (%.4f)", fallback.first);
+
+    // An effect tail keeps going after the note, and the output stays finite.
+    proc.updatePads ({ pad }, [] (chop::Pad& p) { p.fx = chop::PadFx {}; p.fx.reverbMix = 1.0f; p.fx.delayMix = 0.8f; p.fx.drive = 1.0f; p.fx.crush = 1.0f; p.fx.chorus = 1.0f; }, "all fx");
+    {
+        juce::AudioBuffer<float> audio (2, 512);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, proc.getPadNote (pad), (juce::uint8) 127), 0);
+        bool finite = true;
+        float peak = 0.0f;
+        for (int b = 0; b < 400; ++b)
+        {
+            proc.processBlock (audio, midi);
+            midi.clear();
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < 512; ++i)
+                {
+                    finite = finite && std::isfinite (audio.getSample (ch, i));
+                    peak = juce::jmax (peak, std::abs (audio.getSample (ch, i)));
+                }
+        }
+        CHECK (finite && peak > 0.01f && peak <= 4.0f, "strips: every effect at once stays finite and bounded (peak %.3f)", peak);
+    }
+}
+
 static void testPatterns (const juce::File& wav, const juce::File& dir)
 {
     const auto& patterns = chop::builtInPatterns();
@@ -519,6 +620,7 @@ int main()
 
     testSliceWorkflow (wav);
     testPatterns (wav, dir);
+    testPadStrips (wav);
     testClipboardAndEmptySettings (wav, writeWav (dir.getChildFile ("short.wav"), 2.0));
     {
         // Missing sample: save, reopen that save, save again. Nothing may be lost.
@@ -935,8 +1037,8 @@ int main()
             CHECK (channels > 0.01, "export lost the pad's pan (channels differ by %.4f)", channels);
 
             // Mono output is supported, and is the stereo mix summed (audit #9).
-            juce::AudioProcessor::BusesLayout mono; // the instrument declares one output bus
-            mono.outputBuses.add (juce::AudioChannelSet::mono());
+            auto mono = a.getBusesLayout(); // main output plus the (disabled) extra pad outputs
+            mono.outputBuses.getReference (0) = juce::AudioChannelSet::mono();
             CHECK (a.checkBusesLayoutSupported (mono), "mono output layout rejected");
             CHECK (a.setBusesLayout (mono), "mono output layout not accepted");
             a.prepareToPlay (48000.0, 512);

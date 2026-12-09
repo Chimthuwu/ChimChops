@@ -53,6 +53,7 @@ public:
     static constexpr int kMaxStateAttributes = 4096; // '=': a full project has ~1,100
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    static BusesProperties makeBuses();
     static juce::String stemLevelId (int s) { return "stemLevel" + juce::String (s); }
     static juce::String stemMuteId (int s) { return "stemMute" + juce::String (s); }
     static juce::String stemSoloId (int s) { return "stemSolo" + juce::String (s); }

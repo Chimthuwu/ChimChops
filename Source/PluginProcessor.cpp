@@ -78,6 +78,7 @@ Pad sanitise (Pad p, double lengthSec)
     p.releaseMs = clampF (p.releaseMs, 1.0f, 4000.0f, 40.0f);
     p.mode = (PadMode) juce::jlimit (0, 2, (int) p.mode);
     p.choke = juce::jlimit (0, 8, p.choke);
+    p.fx.sanitise();
     return p;
 }
 
@@ -105,8 +106,20 @@ private:
     std::function<void()> body;
 };
 
+// One main stereo output, plus 15 optional stereo outputs a pad can be routed to. The extras are
+// off until the host enables them (FL Studio: right-click the plug-in's output in the mixer routing
+// menu; Ableton: the "Activate" extra outputs; Bitwig: the plug-in's multi-out), so a plain
+// instrument track behaves exactly as before.
+juce::AudioProcessor::BusesProperties FlayrChopProcessor::makeBuses()
+{
+    auto buses = BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true);
+    for (int b = 2; b <= chop::kMaxOutputBuses; ++b)
+        buses = buses.withOutput ("Out " + juce::String (b), juce::AudioChannelSet::stereo(), false);
+    return buses;
+}
+
 FlayrChopProcessor::FlayrChopProcessor()
-    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+    : AudioProcessor (makeBuses()),
       apvts (*this, nullptr, "FlayrChop", createLayout())
 {
     // Pads listen to C1 upwards until the user maps them elsewhere.
@@ -197,7 +210,13 @@ bool FlayrChopProcessor::isBusesLayoutSupported (const BusesLayout& layouts) con
     if (layouts.outputBuses.isEmpty())
         return false;
     const auto out = layouts.getMainOutputChannelSet();
-    return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
+    if (out != juce::AudioChannelSet::stereo() && out != juce::AudioChannelSet::mono())
+        return false;
+    // The extra outputs (one per pad group) are stereo pairs, or switched off.
+    for (int b = 1; b < layouts.outputBuses.size(); ++b)
+        if (! layouts.outputBuses[b].isDisabled() && layouts.outputBuses[b] != juce::AudioChannelSet::stereo())
+            return false;
+    return true;
 }
 
 void FlayrChopProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -543,23 +562,39 @@ void FlayrChopProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }
 
     const int numOut = buffer.getNumChannels();
-    const bool monoOut = numOut == 1;
+    const auto* mainBus = getBus (false, 0);
+    const bool monoOut = mainBus != nullptr ? mainBus->getNumberOfChannels() == 1 : numOut == 1;
     float* L = buffer.getWritePointer (0);
-    float* R = monoOut ? monoScratch.data() : buffer.getWritePointer (1);
+    float* R = monoOut ? monoScratch.data() : buffer.getWritePointer (juce::jmin (1, numOut - 1));
+
+    // The extra stereo outputs the host has enabled; the rest stay null and their pads play on main.
+    const int numBuses = juce::jmin (getBusCount (false), chop::kMaxOutputBuses);
+    std::array<chop::Sampler::BusOut, chop::kMaxOutputBuses> busPtrs {};
+    for (int b = 1; b < numBuses; ++b)
+        if (const auto* bus = getBus (false, b); bus != nullptr && bus->isEnabled() && bus->getNumberOfChannels() >= 2)
+        {
+            const int ch = getChannelIndexInProcessBlockBuffer (false, b, 0);
+            if (ch >= 0 && ch + 1 < numOut)
+                busPtrs[(size_t) b] = { buffer.getWritePointer (ch), buffer.getWritePointer (ch + 1) };
+        }
     // Mono hosts: render the stereo pair into channel 0 and a scratch tail, then sum. Chunked so a
     // host block larger than the prepared size can never overrun the scratch buffer.
     auto renderTo = [&] (int from, int to) {
         while (to > from)
         {
             const int chunk = monoOut ? juce::jmin (to - from, (int) monoScratch.size()) : to - from;
+            auto buses = busPtrs;
+            for (auto& b : buses)
+                if (b.l != nullptr)
+                {
+                    b.l += from;
+                    b.r += from;
+                }
+            buses[0] = { L + from, monoOut ? monoScratch.data() : R + from };
+            sampler.renderBuses (buses.data(), juce::jmax (1, numBuses), chunk, c);
             if (monoOut)
-            {
-                sampler.render (L + from, monoScratch.data(), chunk, c);
                 for (int i = 0; i < chunk; ++i)
                     L[from + i] = 0.5f * (L[from + i] + monoScratch[(size_t) i]);
-            }
-            else
-                sampler.render (L + from, R + from, chunk, c);
             from += chunk;
         }
     };
@@ -1305,6 +1340,7 @@ void FlayrChopProcessor::applyPadState (const juce::ValueTree& st)
             p.mode = (PadMode) (int) t.getProperty ("mode", 0);
             p.reverse = t.getProperty ("reverse", false);
             p.choke = t.getProperty ("choke", 0);
+            p.fx = chop::PadFx::fromString (t.getProperty ("fx", juce::String()).toString().toStdString());
             p.stemMask = (uint32_t) (juce::int64) t.getProperty ("stems", (juce::int64) 0xffffffff);
             note = (int) t.getProperty ("note", kFirstPadNote + i);
         }
@@ -2525,6 +2561,8 @@ juce::ValueTree FlayrChopProcessor::buildSampleState() const
         t.setProperty ("mode", (int) p.mode, nullptr);
         t.setProperty ("reverse", p.reverse, nullptr);
         t.setProperty ("choke", p.choke, nullptr);
+        if (p.fx != chop::PadFx {})
+            t.setProperty ("fx", juce::String (p.fx.toString()), nullptr);
         t.setProperty ("stems", (juce::int64) p.stemMask, nullptr);
         t.setProperty ("note", padNote[(size_t) i], nullptr);
         s.appendChild (t, nullptr);
@@ -2730,6 +2768,7 @@ juce::ValueTree FlayrChopProcessor::cleanSampleState (const juce::ValueTree& s)
             copyProperties (t, pad, { "cue", "end", "gain", "pan", "keyShift", "tape", "stretch", "repitch", "filter", "favorite", "attack", "release",
                                       "mode", "reverse", "choke", "stems", "note" },
                             kMaxValueChars);
+            copyProperties (t, pad, { "fx" }, 400); // a pad's whole EQ / effects strip in one string
             out.appendChild (pad, nullptr);
         }
     return out;

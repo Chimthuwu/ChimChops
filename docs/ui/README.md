@@ -17,6 +17,7 @@ multi-selection and the appearance popover.
 | `after-pad-min.png` / `after-pad-max.png` | 1040 × 865 / 1600 × 1000 | PAD at the minimum and an expanded window |
 | `after-pattern.png` | 1240 × 860 | PATTERN workspace: sixteen built-in rhythms, rate, gate, start/stop and the Drag MIDI chip |
 | `after-pattern-min.png` / `after-pattern-max.png` | 1040 × 865 / 1600 × 1000 | PATTERN at the minimum and an expanded window |
+| `after-fx.png` | 1240 × 860 | FX workspace: the selected pad's 5-band EQ curve with draggable points, drive / crush / chorus / delay / reverb knobs and the output selector (two pads selected, so edits apply to both) |
 | `after-global.png` | 1240 × 860 | GLOBAL workspace: two rows of knobs (volume, filter, velocity / pitch, attack, release), toggle group with STRETCH/REPITCH, Quantize, Auto-Chop section, and the four-stem compact mixer in a 2×2 arrangement filling the column |
 | `after-global-min.png` / `after-global-max.png` | 1040 × 865 / 1600 × 1000 | GLOBAL at the minimum and an expanded window (controls and mixer scale with the height) |
 | `after-stems-tab.png` | 1240 × 860 | STEMS workspace: the dedicated four-across channel rack |

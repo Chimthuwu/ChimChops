@@ -558,6 +558,167 @@ static void testPreviewAndPadRenders()
     CHECK (rms (fl, 4000, 20000) < 0.02, "per-pad low-pass cuts 6 kHz (rms %.3f)", rms (fl, 4000, 20000));
 }
 
+
+// Per-pad strip: EQ response, effects, state string, and routing to output buses.
+static void testPadStrips()
+{
+    PadFx fx;
+    fx.out = 3;
+    fx.eqGain = { 3.0f, -4.5f, 6.0f, 0.0f, 1.5f };
+    fx.eqFreq[2] = 1234.0f;
+    fx.drive = 0.4f;
+    fx.delayMix = 0.3f;
+    fx.delayMs = 333.0f;
+    fx.reverbMix = 0.2f;
+    const auto text = fx.toString();
+    CHECK (PadFx::fromString (text) == fx, "pad strip survives its state string: %s", text.c_str());
+    CHECK (PadFx::fromString ("garbage") == PadFx {} && PadFx::fromString ("") == PadFx {}, "a bad state string is the default strip");
+    PadFx wild;
+    wild.out = 99;
+    wild.eqGain[0] = std::nanf ("");
+    wild.eqFreq[1] = -5.0f;
+    wild.delayFeedback = 7.0f;
+    wild.sanitise();
+    CHECK (wild.out == kMaxOutputBuses - 1 && wild.eqGain[0] == 0.0f && wild.eqFreq[1] == 20.0f && wild.delayFeedback == 0.9f,
+           "strip values are clamped and NaN falls back");
+    CHECK (! PadFx {}.active() && fx.active(), "a default strip is inactive, an edited one is active");
+
+    // EQ response: a +12 dB bell at 1 kHz is +12 dB there and nearly flat far away.
+    PadFx bell;
+    bell.eqGain[2] = 12.0f;
+    CHECK (std::abs (eqResponseDb (bell, 1000.0, kSr) - 12.0) < 0.2, "bell peak %.2f dB", eqResponseDb (bell, 1000.0, kSr));
+    CHECK (std::abs (eqResponseDb (bell, 60.0, kSr)) < 1.0 && std::abs (eqResponseDb (bell, 16000.0, kSr)) < 1.0, "bell is local");
+    PadFx shelf;
+    shelf.eqGain[0] = -12.0f;
+    shelf.eqGain[4] = 12.0f;
+    CHECK (eqResponseDb (shelf, 25.0, kSr) < -9.0 && eqResponseDb (shelf, 18000.0, kSr) > 9.0 && std::abs (eqResponseDb (shelf, 1000.0, kSr)) < 1.0,
+           "shelves cut the lows and boost the highs");
+
+    // The strip itself.
+    PadStrip strip;
+    strip.prepare (kSr);
+    {
+        std::vector<float> l (9600), r (9600);
+        for (size_t i = 0; i < l.size(); ++i)
+            l[i] = r[i] = (float) (0.1 * std::sin (2 * kPi * 1000.0 * (double) i / kSr));
+        strip.process (l.data(), r.data(), (int) l.size(), bell);
+        const double gain = rms (l, 4800, 9600) / (0.1 / std::sqrt (2.0));
+        CHECK (std::abs (gain - 3.98) < 0.25, "EQ boosts 1 kHz by ~12 dB (x%.2f)", gain);
+    }
+    {
+        PadStrip echo;
+        echo.prepare (kSr);
+        PadFx d;
+        d.delayMix = 1.0f;
+        d.delayMs = 100.0f;
+        d.delayFeedback = 0.0f;
+        std::vector<float> l (14400, 0.0f), r (14400, 0.0f);
+        l[0] = r[0] = 1.0f;
+        echo.process (l.data(), r.data(), (int) l.size(), d);
+        float echoPeak = 0.0f;
+        for (int i = 4700; i < 4900; ++i)
+            echoPeak = std::max (echoPeak, std::abs (r[(size_t) i]));
+        CHECK (echoPeak > 0.3f && std::abs (l[2400]) < 1e-6f, "delay repeats once, 100 ms later (%.3f)", echoPeak);
+    }
+    {
+        PadStrip hall;
+        hall.prepare (kSr);
+        PadFx v;
+        v.reverbMix = 1.0f;
+        v.reverbSize = 0.9f;
+        std::vector<float> l (48000, 0.0f), r (48000, 0.0f);
+        l[0] = r[0] = 1.0f;
+        hall.process (l.data(), r.data(), (int) l.size(), v);
+        CHECK (rms (l, 12000, 24000) > 1e-4 && rms (l, 12000, 24000) < 1.0, "reverb leaves a tail (%.5f)", rms (l, 12000, 24000));
+        bool finite = true;
+        for (float x : l) finite = finite && std::isfinite (x);
+        CHECK (finite, "reverb output is finite");
+    }
+    {
+        PadStrip crusher;
+        crusher.prepare (kSr);
+        PadFx cr;
+        cr.crush = 1.0f;
+        std::vector<float> l (4800), r (4800);
+        for (size_t i = 0; i < l.size(); ++i)
+            l[i] = r[i] = (float) (0.5 * std::sin (2 * kPi * 220.0 * (double) i / kSr));
+        crusher.process (l.data(), r.data(), (int) l.size(), cr);
+        std::vector<float> distinct;
+        for (float x : l)
+            if (std::find (distinct.begin(), distinct.end(), x) == distinct.end())
+                distinct.push_back (x);
+        CHECK (distinct.size() < 40, "bitcrush quantises the signal (%d levels)", (int) distinct.size());
+    }
+
+    // Routing through the sampler.
+    Published<Rendered> rendered;
+    auto rr0 = std::make_unique<Rendered>();
+    auto buf = std::make_shared<Stereo>();
+    buf->resize ((int) (1.0 * kSr));
+    for (int i = 0; i < buf->size(); ++i)
+        buf->l[(size_t) i] = buf->r[(size_t) i] = (float) (0.3 * std::sin (2 * kPi * 300.0 * i / kSr));
+    rr0->full = buf;
+    rr0->positionsPerSecond = kSr;
+    rendered.publish (std::move (rr0));
+    PadTable t;
+    t.pads[0].cue = 0.0;
+    resolveEnds (t, 0.25); // a 0.25 s slice
+    t.pads[0].fx.out = 1;
+
+    Sampler smp;
+    smp.prepare (kSr);
+    Context c;
+    c.rendered = rendered.get();
+    c.pads = &t;
+    c.g.velocity = 0.0f;
+
+    const int n = (int) kSr;
+    std::vector<float> ml (n), mr (n), al (n), ar (n);
+    auto clearAll = [&] {
+        for (auto* v : { &ml, &mr, &al, &ar })
+            std::fill (v->begin(), v->end(), 0.0f);
+    };
+    Sampler::BusOut buses[2] = { { ml.data(), mr.data() }, { al.data(), ar.data() } };
+    smp.noteOn (kFirstPadNote, 1.0f, c);
+    smp.renderBuses (buses, 2, n, c);
+    CHECK (rms (al, 100, 11000) > 0.05 && rms (ml, 0, n) < 1e-6, "a pad routed to Out 2 plays there and not on main");
+
+    clearAll();
+    Sampler::BusOut offBus[2] = { { ml.data(), mr.data() }, {} };
+    smp.noteOn (kFirstPadNote, 1.0f, c);
+    smp.renderBuses (offBus, 2, n, c);
+    CHECK (rms (ml, 100, 11000) > 0.05, "a pad routed to a disabled output falls back to main");
+
+    // An EQ'd pad goes through its strip and still lands on its bus, level changed as asked.
+    t.pads[0].fx = PadFx {};
+    t.pads[0].fx.out = 1;
+    t.pads[0].fx.eqGain[2] = -12.0f;
+    t.pads[0].fx.eqFreq[2] = 300.0f;
+    clearAll();
+    smp.noteOn (kFirstPadNote, 1.0f, c);
+    smp.renderBuses (buses, 2, n, c);
+    const double cut = rms (al, 3000, 11000) / (0.3 / std::sqrt (2.0) * 0.7071);
+    CHECK (cut > 0.0 && rms (al, 3000, 11000) < 0.3 / std::sqrt (2.0) * 0.5 && rms (ml, 0, n) < 1e-6, "an EQ cut at the pad's pitch lowers its level on its own bus (%.3f)", cut);
+
+    // A delay tail keeps ringing after the slice ends, then the strip goes back to sleep.
+    t.pads[0].fx = PadFx {};
+    t.pads[0].fx.delayMix = 0.8f;
+    t.pads[0].fx.delayMs = 200.0f;
+    t.pads[0].fx.delayFeedback = 0.5f;
+    smp.prepare (kSr);
+    clearAll();
+    smp.noteOn (kFirstPadNote, 1.0f, c);
+    smp.render (ml.data(), mr.data(), n, c);
+    CHECK (rms (ml, (int) (0.26 * kSr), (int) (0.45 * kSr)) > 0.01, "the delay tail rings past the end of the slice");
+    CHECK (smp.tailSeconds() >= 3.0 - 1e-9 || rms (ml, (int) (0.9 * kSr), n) < 0.2, "the host is told a tail may be ringing");
+    for (int i = 0; i < 20; ++i)
+    {
+        clearAll();
+        smp.render (ml.data(), mr.data(), n, c);
+    }
+    CHECK (smp.tailSeconds() < 1.0, "the tail dies away and the strip sleeps (%.2f s)", smp.tailSeconds());
+}
+
 int main()
 {
     // Unbuffered, so a CI log that ends in a crash still shows the last section reached.
@@ -581,6 +742,8 @@ int main()
     testReverseBoundaries();
     std::printf ("-- testNoteIdentityAndSustain\n");
     testNoteIdentityAndSustain();
+    std::printf ("-- testPadStrips\n");
+    testPadStrips();
     std::printf (failures == 0 ? "sampler_test: all passed\n" : "sampler_test: %d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
 }

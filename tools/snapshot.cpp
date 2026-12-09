@@ -206,8 +206,18 @@ int main (int argc, char** argv)
             proc.setPattern (2);
             writeShot ("-pattern");
             e->setWorkspaceTab (2);
-            writeShot ("-global");
+            proc.updatePads ({ 0 }, [] (chop::Pad& p) {
+                p.fx.out = 2;
+                p.fx.eqGain = { 4.0f, -3.0f, 5.5f, -6.0f, 3.5f };
+                p.fx.eqFreq = { 90.0f, 320.0f, 1400.0f, 3800.0f, 9500.0f };
+                p.fx.drive = 0.35f; p.fx.delayMix = 0.3f; p.fx.reverbMix = 0.25f; p.fx.chorus = 0.2f;
+            }, "demo");
+            proc.selectedPad = 0;
+            e->refreshAll();
+            writeShot ("-fx");
             e->setWorkspaceTab (3);
+            writeShot ("-global");
+            e->setWorkspaceTab (4);
             writeShot ("-stems-tab");
             e->setWorkspaceTab (0);
         }
@@ -246,9 +256,9 @@ int main (int argc, char** argv)
                 e->refreshAll();
                 e->setWorkspaceTab (1);
                 writeShot (juce::String ("-pattern-") + tag);
-                e->setWorkspaceTab (2);
-                writeShot (juce::String ("-global-") + tag);
                 e->setWorkspaceTab (3);
+                writeShot (juce::String ("-global-") + tag);
+                e->setWorkspaceTab (4);
                 writeShot (juce::String ("-stems-") + tag + "-tab");
                 e->setWorkspaceTab (0);
                 writeShot (juce::String ("-pad-") + tag);
