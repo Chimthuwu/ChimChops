@@ -107,6 +107,8 @@ juce_add_plugin(FlayrChop
     IS_MIDI_EFFECT FALSE
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    NEEDS_WEB_BROWSER TRUE
+    NEEDS_WEBVIEW2 TRUE
     COPY_PLUGIN_AFTER_BUILD ${FLAYR_CHOP_COPY_AFTER_BUILD})
 
 juce_add_binary_data(ChimChopsAssets
@@ -132,7 +134,10 @@ set(FLAYR_CHOP_SOURCES
     Source/ui/StemMixer.cpp
     Source/ui/GlobalPanel.cpp
     Source/ui/WorkspacePanel.cpp
-    Source/ui/WaveformToolbar.cpp)
+    Source/ui/WaveformToolbar.cpp
+    Source/ui/YouTubePanel.cpp
+    Source/YouTube.cpp
+    Source/Archive.cpp)
 
 target_sources(FlayrChop PRIVATE ${FLAYR_CHOP_SOURCES})
 
@@ -147,8 +152,9 @@ if(FLAYR_CHOP_TEST_HOOKS)
 endif()
 
 target_compile_definitions(FlayrChop PUBLIC
-    JUCE_WEB_BROWSER=0
+    JUCE_WEB_BROWSER=1
     JUCE_USE_CURL=0
+    JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1
     JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_USE_FLAC=1
     JUCE_VST3_CAN_REPLACE_VST2=0)
@@ -164,6 +170,26 @@ target_link_libraries(FlayrChop
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# The editor embeds a browser (YouTube sampling), so every target that compiles Source/ui needs the
+# backend linked too: WebView2 on Windows, webkit2gtk on Linux. The plug-in is covered by the
+# NEEDS_WEB_BROWSER/NEEDS_WEBVIEW2 arguments above; the console tools and tests are not.
+function(flayr_chop_use_browser target)
+    target_compile_definitions(${target} PRIVATE JUCE_WEB_BROWSER=1)
+
+    if(WIN32)
+        target_compile_definitions(${target} PRIVATE JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
+
+        if(NOT TARGET juce::juce_webview2)
+            list(APPEND CMAKE_MODULE_PATH "${JUCE_DIR}")
+            find_package(WebView2 REQUIRED)
+        endif()
+
+        target_link_libraries(${target} PRIVATE juce::juce_webview2)
+    elseif(UNIX AND NOT APPLE)
+        target_link_libraries(${target} PRIVATE juce::pkgconfig_JUCE_BROWSER_LINUX_DEPS)
+    endif()
+endfunction()
 
 if(FLAYR_CHOP_BUILD_TESTS)
     enable_testing()
@@ -181,10 +207,11 @@ if(FLAYR_CHOP_BUILD_TESTS)
     target_sources(processor_state_test PRIVATE tests/processor_state_test.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(processor_state_test PRIVATE Source)
     target_compile_definitions(processor_state_test PRIVATE
-        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(processor_state_test PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
         signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
+    flayr_chop_use_browser(processor_state_test)
     add_test(NAME processor_state_test COMMAND processor_state_test)
 
     # Follow MIDI with the editor open, as a host sends notes (issue #7). It builds the editor and
@@ -194,10 +221,11 @@ if(FLAYR_CHOP_BUILD_TESTS)
         target_sources(follow_midi_host_test PRIVATE tests/follow_midi_host_test.cpp ${FLAYR_CHOP_SOURCES})
         target_include_directories(follow_midi_host_test PRIVATE Source)
         target_compile_definitions(follow_midi_host_test PRIVATE
-            JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+            JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0
             JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(follow_midi_host_test PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
             signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
+        flayr_chop_use_browser(follow_midi_host_test)
         add_test(NAME follow_midi_host_test COMMAND follow_midi_host_test)
     endif()
 
@@ -206,11 +234,12 @@ if(FLAYR_CHOP_BUILD_TESTS)
     target_sources(hardening_test PRIVATE tests/hardening_test.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(hardening_test PRIVATE Source)
     target_compile_definitions(hardening_test PRIVATE
-        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1
         FLAYR_CHOP_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(hardening_test PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
         signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
+    flayr_chop_use_browser(hardening_test)
     add_test(NAME hardening_test COMMAND hardening_test)
 
     # The release script's checks of CI-built release files and of the draft after upload, against a
@@ -230,7 +259,7 @@ if(FLAYR_CHOP_BUILD_TESTS)
         juce_add_console_app(vst3_wrapper_test PRODUCT_NAME "vst3_wrapper_test")
         target_sources(vst3_wrapper_test PRIVATE tests/vst3_wrapper_test.cpp)
         target_compile_definitions(vst3_wrapper_test PRIVATE
-            JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+            JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(vst3_wrapper_test PRIVATE juce::juce_audio_processors juce::juce_recommended_config_flags)
         add_dependencies(vst3_wrapper_test FlayrChop_VST3)
         get_target_property(_flayr_chop_vst3 FlayrChop_VST3 JUCE_PLUGIN_ARTEFACT_FILE)
@@ -242,10 +271,11 @@ if(FLAYR_CHOP_BUILD_TESTS)
     target_sources(FlayrChopOpenTest PRIVATE tools/opentest.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(FlayrChopOpenTest PRIVATE Source)
     target_compile_definitions(FlayrChopOpenTest PRIVATE
-        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(FlayrChopOpenTest PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
         signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
+    flayr_chop_use_browser(FlayrChopOpenTest)
 endif()
 
 if(FLAYR_CHOP_BUILD_FUZZERS)
@@ -258,17 +288,18 @@ if(FLAYR_CHOP_BUILD_TOOLS)
     target_sources(FlayrChopSnapshot PRIVATE tools/snapshot.cpp ${FLAYR_CHOP_SOURCES})
     target_include_directories(FlayrChopSnapshot PRIVATE Source)
     target_compile_definitions(FlayrChopSnapshot PRIVATE
-        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="ChimiChop" JucePlugin_VersionString="${PROJECT_VERSION}" JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0
         JUCE_USE_MP3AUDIOFORMAT=1 JUCE_USE_FLAC=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(FlayrChopSnapshot PRIVATE juce::juce_audio_utils juce::juce_cryptography juce::juce_recommended_config_flags
         signalsmith-stretch ChimChopsAssets ${FLAYR_CHOP_STEMS_TARGET})
+    flayr_chop_use_browser(FlayrChopSnapshot)
 
     # A tiny real-window host for checking the editor as a DAW shows it. tools/minihost.cpp uses
     # CoreGraphics window capture, so it is a macOS development tool only.
     if(APPLE)
         juce_add_gui_app(FlayrChopMiniHost PRODUCT_NAME "FlayrChopMiniHost")
         target_sources(FlayrChopMiniHost PRIVATE tools/minihost.cpp)
-        target_compile_definitions(FlayrChopMiniHost PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+        target_compile_definitions(FlayrChopMiniHost PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1 JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0)
         target_link_libraries(FlayrChopMiniHost PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
     endif()
 endif()

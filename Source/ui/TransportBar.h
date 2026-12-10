@@ -47,9 +47,10 @@ public:
 
     void refresh();
     void updatePosition (double seconds, double length);
+    void setYouTubeOpen (bool open);
     static constexpr int barHeight = 80;
 
-    std::function<void()> onLoad, onExport, onKit, onPlayToggle, onCancel, onAppearance, onUndo, onRedo;
+    std::function<void()> onLoad, onExport, onKit, onPlayToggle, onCancel, onAppearance, onUndo, onRedo, onYouTube;
     juce::Rectangle<int> gearBounds() const { return gear.getBounds(); }
 
 private:
@@ -61,7 +62,8 @@ private:
     juce::Label volumeLabel;
     juce::AudioProcessorValueTreeState::SliderAttachment volumeAttachment { proc.apvts, "volume", volume };
     juce::ImageComponent logo;
-    juce::TextButton loadBtn { "LOAD" }, exportBtn { "EXPORT" }, kitBtn { "KIT" }, playBtn { "PLAY" }, cancelBtn { "CANCEL" };
+    juce::TextButton loadBtn { "LOAD" }, exportBtn { "EXPORT" }, kitBtn { "KIT" }, archiveBtn { "ARCHIVE" },
+        playBtn { "PLAY" }, cancelBtn { "CANCEL" };
     juce::Label fileLabel, metaLabel, statusLabel, timeLabel;
     double progressValue = -1.0;
     juce::ProgressBar progressBar { progressValue };

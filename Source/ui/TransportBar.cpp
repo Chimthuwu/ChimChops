@@ -11,6 +11,7 @@ namespace
 // GLOBAL knob, so it automates and saves identically.
 constexpr int edgePad = 14;
 constexpr int logoWidth = 92;
+constexpr int playWidth = 106;
 }
 
 TransportBar::TransportBar (FlayrChopProcessor& p) : proc (p)
@@ -24,6 +25,12 @@ TransportBar::TransportBar (FlayrChopProcessor& p) : proc (p)
     addAndMakeVisible (loadBtn);
     loadBtn.onClick = [this] { if (onLoad) onLoad(); };
     loadBtn.setTooltip ("Load a track (or drop one anywhere)");
+
+    addAndMakeVisible (archiveBtn);
+    archiveBtn.getProperties().set ("outline", true);
+    archiveBtn.setClickingTogglesState (false); // the editor owns the state so the button can also be closed elsewhere
+    archiveBtn.onClick = [this] { if (onYouTube) onYouTube(); };
+    archiveBtn.setTooltip ("Load a track from the Internet Archive: browse, pick a recording, grab its audio");
     addAndMakeVisible (exportBtn);
     exportBtn.getProperties().set ("outline", true);
     exportBtn.onClick = [this] { if (onExport) onExport(); };
@@ -153,6 +160,15 @@ void TransportBar::updatePosition (double seconds, double length)
         timeLabel.setText (s, juce::dontSendNotification);
 }
 
+void TransportBar::setYouTubeOpen (bool open)
+{
+    if (archiveBtn.getToggleState() == open)
+        return;
+
+    archiveBtn.setToggleState (open, juce::dontSendNotification);
+    archiveBtn.repaint();
+}
+
 void TransportBar::resized()
 {
     auto area = getLocalBounds().reduced (edgePad, 0);
@@ -185,7 +201,9 @@ void TransportBar::resized()
     logo.setBounds (area.removeFromLeft (logoWidth).reduced (0, 2));
     logoDividerX = area.getX() + 3;
     area.removeFromLeft (16);
-    playBtn.setBounds (area.removeFromLeft (106).withSizeKeepingCentre (106, 42));
+    playBtn.setBounds (area.removeFromLeft (playWidth).withSizeKeepingCentre (playWidth, 42));
+    area.removeFromLeft (6);
+    archiveBtn.setBounds (area.removeFromLeft (playWidth).withSizeKeepingCentre (playWidth, 42)); // sits beside PLAY, same size
     area.removeFromLeft (14);
 
     auto readout = area.withSizeKeepingCentre (area.getWidth(), 48);

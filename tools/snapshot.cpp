@@ -196,6 +196,15 @@ int main (int argc, char** argv)
                 mute->setValueNotifyingHost (0.0f);
         }
 
+        // The YouTube browser in the waveform's place (the embedded view itself is a native child,
+        // so only its chrome is in the off-screen render).
+        if (e != nullptr)
+        {
+            e->setYouTubeOpen (true);
+            writeShot ("-youtube");
+            e->setYouTubeOpen (false);
+        }
+
         // The three contextual workspaces, at the default size.
         if (e != nullptr)
         {

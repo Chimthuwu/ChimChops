@@ -14,6 +14,7 @@
 #include "ui/WaveformView.h"
 #include "ui/WaveformToolbar.h"
 #include "ui/WorkspacePanel.h"
+#include "ui/YouTubePanel.h"
 
 // The editor is now a coordinator: each region is its own component (see Source/ui), and this class
 // owns layout, keyboard, drag and drop, export and the 30 Hz timer. It deliberately does not touch
@@ -56,6 +57,8 @@ public:
     juce::Image floatingBankImage (int bank);
     void setPadFxOpen (bool open) { inspector.setFxMode (open); refreshAll(); }
     void setWorkspaceTab (int tab) { workspace.setTab ((ui::WorkspacePanel::Tab) juce::jlimit (0, 3, tab)); refreshAll(); }
+    // The YouTube panel stands in for the waveform; the snapshot tool uses this too.
+    void setYouTubeOpen (bool shouldBeOpen);
 
 private:
     void timerCallback() override;
@@ -98,6 +101,8 @@ private:
     ui::Overview overview { proc, wave };
     ui::PadBanks pads { proc };
     ui::WaveformToolbar waveTools { proc };
+    ui::YouTubePanel youtubePanel { proc };
+    bool youtubeOpen = false;
     // Declared after the three sections it hosts, so they outlive it.
     ui::WorkspacePanel workspace { proc, pads, inspector, eqEditor, patternPanel, global, stems };
     ui::AppearancePanel appearance { proc };

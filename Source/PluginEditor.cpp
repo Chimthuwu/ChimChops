@@ -262,6 +262,15 @@ FlayrChopEditor::FlayrChopEditor (FlayrChopProcessor& owner) : AudioProcessorEdi
         refreshAll();
     };
 
+    // The YT button swaps the waveform for a YouTube browser; a grabbed track loads like a drop.
+    addChildComponent (youtubePanel);
+    youtubePanel.onClose = [this] { setYouTubeOpen (false); };
+    youtubePanel.onLoaded = [this] (const juce::File& file) {
+        proc.loadFile (file);
+        refreshAll();
+    };
+    transport.onYouTube = [this] { setYouTubeOpen (! youtubeOpen); }; // the button toggles the view
+
     addChildComponent (appearance);
     appearance.onChanged = [this] { applyTheme(); };
     appearance.onDismissed = [this] { appearanceOpen = false; };
@@ -431,6 +440,28 @@ void FlayrChopEditor::setAppearanceOpen (bool shouldBeOpen)
     resized();
 }
 
+void FlayrChopEditor::setYouTubeOpen (bool shouldBeOpen)
+{
+    if (youtubeOpen == shouldBeOpen)
+        return;
+
+    youtubeOpen = shouldBeOpen;
+
+    if (appearanceOpen)
+        setAppearanceOpen (false);
+
+    if (youtubeOpen)
+        youtubePanel.open();
+    else
+        youtubePanel.close();
+
+    transport.setYouTubeOpen (youtubeOpen);
+
+    resized();
+    repaint();
+    grabKeyboardFocus();
+}
+
 void FlayrChopEditor::timerCallback()
 {
     releasePadKeys();
@@ -553,6 +584,8 @@ void FlayrChopEditor::resized()
     const auto lower = r.removeFromBottom (lowerHeight);
     r.removeFromBottom (workspaceGap);
 
+    const auto sourceArea = r; // the toolbar, waveform and overview: what the YouTube panel replaces
+
     waveTools.setBounds (r.removeFromTop (toolsHeight));
     r.removeFromTop (toolsGap);
 
@@ -569,6 +602,12 @@ void FlayrChopEditor::resized()
     wave.setBounds (r);
     overview.setBounds (overviewArea);
     workspace.setBounds (lower);
+
+    wave.setVisible (! youtubeOpen);
+    waveTools.setVisible (! youtubeOpen);
+    overview.setVisible (! youtubeOpen && proc.hasSample());
+    youtubePanel.setVisible (youtubeOpen);
+    youtubePanel.setBounds (youtubeOpen ? sourceArea : juce::Rectangle<int>());
 
     // The appearance popover floats under the cog, inside the window at every size.
     if (appearanceOpen)
@@ -686,6 +725,11 @@ bool FlayrChopEditor::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress::escapeKey && appearanceOpen)
     {
         setAppearanceOpen (false);
+        return true;
+    }
+    if (k == juce::KeyPress::escapeKey && youtubeOpen)
+    {
+        setYouTubeOpen (false);
         return true;
     }
     if (k == juce::KeyPress::spaceKey)
