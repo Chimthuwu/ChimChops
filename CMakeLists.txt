@@ -62,6 +62,21 @@ FetchContent_Declare(signalsmith-stretch
     GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
     GIT_TAG a670068d9aeb64913331d5cc29337b19a457a7df # 1.4.0
 )
+# The embedded browser (Source/ui/YouTubePanel) links WebView2 statically on Windows. JUCE only looks
+# for it in the user's NuGet folder, so a machine without it (every CI runner) could not configure.
+# The package is pinned by hash like everything else; set JUCE_WEBVIEW2_PACKAGE_LOCATION to use another.
+if(WIN32 AND NOT JUCE_WEBVIEW2_PACKAGE_LOCATION)
+    set(flayr_webview2_version 1.0.3485.44) # the version JUCE's FindWebView2.cmake asks for
+    set(flayr_webview2_root "${FETCHCONTENT_BASE_DIR}/webview2")
+    FetchContent_Declare(webview2
+        URL https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${flayr_webview2_version}
+        URL_HASH SHA256=bc09150b179246ac90189649b13be8e6b11b3ac200e817e18df106e1f3cf489e
+        DOWNLOAD_NAME webview2.zip # a .nupkg is a zip; CMake goes by the name
+        SOURCE_DIR "${flayr_webview2_root}/Microsoft.Web.WebView2.${flayr_webview2_version}"
+    )
+    FetchContent_MakeAvailable(webview2)
+    set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${flayr_webview2_root}")
+endif()
 FetchContent_MakeAvailable(JUCE signalsmith-linear signalsmith-stretch)
 
 # A JUCE tree from elsewhere (FETCHCONTENT_SOURCE_DIR_JUCE) skips PATCH_COMMAND: refuse to build
@@ -258,8 +273,9 @@ if(FLAYR_CHOP_BUILD_TESTS)
     if(TARGET FlayrChop_VST3)
         juce_add_console_app(vst3_wrapper_test PRODUCT_NAME "vst3_wrapper_test")
         target_sources(vst3_wrapper_test PRIVATE tests/vst3_wrapper_test.cpp)
+        # This is only a host: the browser is inside the plug-in it loads, so it needs none of its own.
         target_compile_definitions(vst3_wrapper_test PRIVATE
-            JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+            JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
         target_link_libraries(vst3_wrapper_test PRIVATE juce::juce_audio_processors juce::juce_recommended_config_flags)
         add_dependencies(vst3_wrapper_test FlayrChop_VST3)
         get_target_property(_flayr_chop_vst3 FlayrChop_VST3 JUCE_PLUGIN_ARTEFACT_FILE)
